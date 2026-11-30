@@ -1,0 +1,405 @@
+/**
+ * Barra de menús (Archivo, Editar, Ver, Herramientas, Diseño, Biblioteca, Simulación, Ejemplos, Ayuda)
+ * y barra de herramientas superior estilo Proteus ISIS.
+ */
+
+import React, { useMemo, useRef, useState } from 'react';
+import {
+  Copy,
+  Download,
+  FilePlus2,
+  FlipHorizontal2,
+  FlipVertical2,
+  FolderOpen,
+  Grid3x3,
+  Maximize2,
+  Moon,
+  Redo2,
+  RotateCcw,
+  RotateCw,
+  Save,
+  Scissors,
+  Sun,
+  Undo2,
+  ZoomIn,
+  ZoomOut,
+  ClipboardPaste,
+} from 'lucide-react';
+import { exportToSpiceNetlist, serializeProject } from '../core/serialization';
+import { useAppStore } from '../editor/store';
+import type { SimController } from '../engine/useSimulationWorker';
+import { EXAMPLE_CIRCUITS } from '../examples/examples';
+import { getDefinitionById } from '../library/registry';
+
+interface Props {
+  simCtrl: SimController;
+  onExportPng: () => void;
+  onZoomFit: () => void;
+}
+
+export const MenuBar: React.FC<Props> = ({ simCtrl, onExportPng, onZoomFit }) => {
+  const project = useAppStore((s) => s.project);
+  const sheet = useAppStore((s) => s.getActiveSheet());
+  const pastLen = useAppStore((s) => s.past.length);
+  const futureLen = useAppStore((s) => s.future.length);
+  const running = useAppStore((s) => s.running);
+
+  const newProject = useAppStore((s) => s.newProject);
+  const importProjectJson = useAppStore((s) => s.importProjectJson);
+  const loadExample = useAppStore((s) => s.loadExample);
+  const undo = useAppStore((s) => s.undo);
+  const redo = useAppStore((s) => s.redo);
+  const cutSelected = useAppStore((s) => s.cutSelected);
+  const copySelected = useAppStore((s) => s.copySelected);
+  const pasteClipboard = useAppStore((s) => s.pasteClipboard);
+  const deleteSelected = useAppStore((s) => s.deleteSelected);
+  const selectAll = useAppStore((s) => s.selectAll);
+  const rotateSelected = useAppStore((s) => s.rotateSelected);
+  const mirrorSelected = useAppStore((s) => s.mirrorSelected);
+  const updateSettings = useAppStore((s) => s.updateSettings);
+  const setPickDialogOpen = useAppStore((s) => s.setPickDialogOpen);
+  const setRunning = useAppStore((s) => s.setRunning);
+  const viewport = useAppStore((s) => s.viewport);
+  const setViewport = useAppStore((s) => s.setViewport);
+  const refreshERC = useAppStore((s) => s.refreshERC);
+
+  const [openMenu, setOpenMenu] = useState<string | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const examplesByCategory = useMemo(() => {
+    const map = new Map<string, typeof EXAMPLE_CIRCUITS>();
+    for (const ex of EXAMPLE_CIRCUITS) {
+      const list = map.get(ex.category) ?? [];
+      list.push(ex);
+      map.set(ex.category, list);
+    }
+    return Array.from(map.entries());
+  }, []);
+
+  const downloadText = (filename: string, content: string, mime = 'application/json') => {
+    const blob = new Blob([content], { type: mime });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const handleSave = () => {
+    const name = `${project.metadata.title.replace(/\s+/g, '_').toLowerCase()}.simuplant.json`;
+    downloadText(name, serializeProject(project));
+    setOpenMenu(null);
+  };
+
+  const handleExportSpice = () => {
+    const cir = exportToSpiceNetlist(project, sheet, getDefinitionById);
+    downloadText(`${project.metadata.title.replace(/\s+/g, '_')}.cir`, cir, 'text/plain');
+    setOpenMenu(null);
+  };
+
+  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      try {
+        importProjectJson(String(reader.result));
+      } catch (err) {
+        alert(`No se pudo abrir el proyecto: ${(err as Error).message}`);
+      }
+    };
+    reader.readAsText(file);
+    e.target.value = '';
+  };
+
+  const closeAnd = (fn: () => void) => () => {
+    fn();
+    setOpenMenu(null);
+  };
+
+  return (
+    <header className="top-chrome" onMouseLeave={() => setOpenMenu(null)}>
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept=".json,.simuplant.json"
+        style={{ display: 'none' }}
+        onChange={handleFileChange}
+      />
+
+      {/* Barra de Menús */}
+      <nav className="menu-bar">
+        <div className="brand-pill">⚡ SimuPlant</div>
+
+        <div className="menu-item-wrap">
+          <button className="menu-trigger" onClick={() => setOpenMenu(openMenu === 'file' ? null : 'file')}>
+            Archivo
+          </button>
+          {openMenu === 'file' && (
+            <div className="menu-dropdown">
+              <button onClick={closeAnd(newProject)}>Nuevo proyecto</button>
+              <button onClick={closeAnd(() => fileInputRef.current?.click())}>
+                Abrir proyecto (.simuplant.json)...
+              </button>
+              <button onClick={handleSave}>Guardar proyecto (.simuplant.json)</button>
+              <hr />
+              <button onClick={handleExportSpice}>Exportar netlist SPICE (.cir)</button>
+              <button onClick={closeAnd(onExportPng)}>Exportar esquema PNG</button>
+            </div>
+          )}
+        </div>
+
+        <div className="menu-item-wrap">
+          <button className="menu-trigger" onClick={() => setOpenMenu(openMenu === 'edit' ? null : 'edit')}>
+            Editar
+          </button>
+          {openMenu === 'edit' && (
+            <div className="menu-dropdown">
+              <button onClick={closeAnd(undo)} disabled={pastLen === 0}>Deshacer (Ctrl+Z)</button>
+              <button onClick={closeAnd(redo)} disabled={futureLen === 0}>Rehacer (Ctrl+Y)</button>
+              <hr />
+              <button onClick={closeAnd(cutSelected)}>Cortar (Ctrl+X)</button>
+              <button onClick={closeAnd(copySelected)}>Copiar (Ctrl+C)</button>
+              <button onClick={closeAnd(pasteClipboard)}>Pegar (Ctrl+V)</button>
+              <button onClick={closeAnd(deleteSelected)}>Eliminar (Supr)</button>
+              <button onClick={closeAnd(selectAll)}>Seleccionar todo (Ctrl+A)</button>
+              <hr />
+              <button onClick={closeAnd(() => rotateSelected(90))}>Rotar 90° horario (R)</button>
+              <button onClick={closeAnd(() => mirrorSelected('x'))}>Espejar horizontal (X)</button>
+              <button onClick={closeAnd(() => mirrorSelected('y'))}>Espejar vertical (Y)</button>
+            </div>
+          )}
+        </div>
+
+        <div className="menu-item-wrap">
+          <button className="menu-trigger" onClick={() => setOpenMenu(openMenu === 'view' ? null : 'view')}>
+            Ver
+          </button>
+          {openMenu === 'view' && (
+            <div className="menu-dropdown">
+              <button onClick={closeAnd(() => setViewport({ zoom: Math.min(3, viewport.zoom * 1.2) }))}>Acercar</button>
+              <button onClick={closeAnd(() => setViewport({ zoom: Math.max(0.3, viewport.zoom / 1.2) }))}>Alejar</button>
+              <button onClick={closeAnd(onZoomFit)}>Zoom a todo (F8)</button>
+              <hr />
+              <button onClick={closeAnd(() => updateSettings({ showGrid: !project.settings.showGrid }))}>
+                {project.settings.showGrid ? '✓ ' : ''}Rejilla de puntos
+              </button>
+              <button onClick={closeAnd(() => updateSettings({ showTitleBlock: !project.settings.showTitleBlock }))}>
+                {project.settings.showTitleBlock ? '✓ ' : ''}Marco y cajetín normalizado
+              </button>
+              <button onClick={closeAnd(() => updateSettings({ showFloatingValues: !project.settings.showFloatingValues }))}>
+                {project.settings.showFloatingValues ? '✓ ' : ''}Valores flotantes (V / I / P)
+              </button>
+              <hr />
+              <button onClick={closeAnd(() => updateSettings({ theme: 'dark' }))}>
+                {project.settings.theme === 'dark' ? '✓ ' : ''}Tema oscuro (Falstad)
+              </button>
+              <button onClick={closeAnd(() => updateSettings({ theme: 'light' }))}>
+                {project.settings.theme === 'light' ? '✓ ' : ''}Tema claro
+              </button>
+            </div>
+          )}
+        </div>
+
+        <div className="menu-item-wrap">
+          <button className="menu-trigger" onClick={() => setOpenMenu(openMenu === 'design' ? null : 'design')}>
+            Diseño
+          </button>
+          {openMenu === 'design' && (
+            <div className="menu-dropdown">
+              <button onClick={closeAnd(() => updateSettings({ standard: 'IEC' }))}>
+                {project.settings.standard === 'IEC' ? '✓ ' : ''}Norma IEC 60617 (defecto)
+              </button>
+              <button onClick={closeAnd(() => updateSettings({ standard: 'ANSI' }))}>
+                {project.settings.standard === 'ANSI' ? '✓ ' : ''}Norma ANSI / IEEE 315
+              </button>
+              <hr />
+              <button onClick={closeAnd(() => updateSettings({ designationFormat: 'classic' }))}>
+                {project.settings.designationFormat === 'classic' ? '✓ ' : ''}Designación clásica (R, C, Q, U)
+              </button>
+              <button onClick={closeAnd(() => updateSettings({ designationFormat: 'IEC81346' }))}>
+                {project.settings.designationFormat === 'IEC81346' ? '✓ ' : ''}Designación IEC 81346
+              </button>
+              <hr />
+              <button onClick={closeAnd(() => updateSettings({ sheetSize: 'A4' }))}>Hoja A4</button>
+              <button onClick={closeAnd(() => updateSettings({ sheetSize: 'A3' }))}>Hoja A3</button>
+              <button onClick={closeAnd(() => updateSettings({ sheetSize: 'A2' }))}>Hoja A2</button>
+            </div>
+          )}
+        </div>
+
+        <div className="menu-item-wrap">
+          <button className="menu-trigger" onClick={() => setOpenMenu(openMenu === 'tools' ? null : 'tools')}>
+            Herramientas
+          </button>
+          {openMenu === 'tools' && (
+            <div className="menu-dropdown">
+              <button onClick={closeAnd(refreshERC)}>Ejecutar verificación eléctrica (ERC)</button>
+              <button onClick={handleExportSpice}>Generar netlist SPICE (.cir)</button>
+            </div>
+          )}
+        </div>
+
+        <div className="menu-item-wrap">
+          <button className="menu-trigger" onClick={() => setOpenMenu(openMenu === 'library' ? null : 'library')}>
+            Biblioteca
+          </button>
+          {openMenu === 'library' && (
+            <div className="menu-dropdown">
+              <button onClick={closeAnd(() => setPickDialogOpen(true))}>
+                Elegir Dispositivos (P)...
+              </button>
+            </div>
+          )}
+        </div>
+
+        <div className="menu-item-wrap">
+          <button className="menu-trigger" onClick={() => setOpenMenu(openMenu === 'sim' ? null : 'sim')}>
+            Simulación
+          </button>
+          {openMenu === 'sim' && (
+            <div className="menu-dropdown">
+              <button onClick={closeAnd(() => setRunning(!running))}>
+                {running ? 'Pausar simulación' : 'Ejecutar simulación'}
+              </button>
+              <button onClick={closeAnd(() => simCtrl.reset())}>Reiniciar (t = 0)</button>
+              <button onClick={closeAnd(() => simCtrl.step())}>Paso único</button>
+            </div>
+          )}
+        </div>
+
+        <div className="menu-item-wrap">
+          <button
+            className="menu-trigger highlight-menu"
+            onClick={() => setOpenMenu(openMenu === 'examples' ? null : 'examples')}
+          >
+            Ejemplos ({EXAMPLE_CIRCUITS.length})
+          </button>
+          {openMenu === 'examples' && (
+            <div className="menu-dropdown examples-dropdown">
+              {examplesByCategory.map(([cat, list]) => (
+                <div key={cat} className="ex-group">
+                  <div className="ex-group-title">{cat}</div>
+                  {list.map((ex) => (
+                    <button
+                      key={ex.id}
+                      onClick={closeAnd(() => loadExample(ex.id))}
+                      title={ex.description}
+                    >
+                      {ex.name}
+                    </button>
+                  ))}
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+
+        <div className="menu-item-wrap">
+          <button className="menu-trigger" onClick={() => setOpenMenu(openMenu === 'help' ? null : 'help')}>
+            Ayuda
+          </button>
+          {openMenu === 'help' && (
+            <div className="menu-dropdown help-dropdown">
+              <div className="help-card">
+                <strong>Atajos de teclado (ISIS):</strong>
+                <div><code>P</code> — Elegir Dispositivos</div>
+                <div><code>W</code> — Dibujar cable ortogonal</div>
+                <div><code>R</code> — Rotar 90° antes/después de colocar</div>
+                <div><code>X / Y</code> — Espejar H / V</div>
+                <div><code>Doble clic</code> — Editar propiedades</div>
+                <div><code>Clic derecho</code> — Ver en Scope / Menú</div>
+                <div><code>F8</code> — Zoom a todo | <code>Esc</code> — Selección</div>
+              </div>
+            </div>
+          )}
+        </div>
+
+        <div className="project-title-badge">{project.metadata.title}</div>
+      </nav>
+
+      {/* Barra de Herramientas Superior */}
+      <div className="top-toolbar">
+        <button className="tb-btn" onClick={newProject} title="Nuevo proyecto">
+          <FilePlus2 size={15} />
+        </button>
+        <button className="tb-btn" onClick={() => fileInputRef.current?.click()} title="Abrir .simuplant.json">
+          <FolderOpen size={15} />
+        </button>
+        <button className="tb-btn" onClick={handleSave} title="Guardar .simuplant.json">
+          <Save size={15} />
+        </button>
+        <span className="tb-sep" />
+        <button className="tb-btn" onClick={undo} disabled={pastLen === 0} title="Deshacer (Ctrl+Z)">
+          <Undo2 size={15} />
+        </button>
+        <button className="tb-btn" onClick={redo} disabled={futureLen === 0} title="Rehacer (Ctrl+Y)">
+          <Redo2 size={15} />
+        </button>
+        <span className="tb-sep" />
+        <button className="tb-btn" onClick={cutSelected} title="Cortar (Ctrl+X)">
+          <Scissors size={15} />
+        </button>
+        <button className="tb-btn" onClick={copySelected} title="Copiar (Ctrl+C)">
+          <Copy size={15} />
+        </button>
+        <button className="tb-btn" onClick={pasteClipboard} title="Pegar (Ctrl+V)">
+          <ClipboardPaste size={15} />
+        </button>
+        <span className="tb-sep" />
+        <button className="tb-btn" onClick={() => rotateSelected(90)} title="Rotar 90° horario (R)">
+          <RotateCw size={15} />
+        </button>
+        <button className="tb-btn" onClick={() => rotateSelected(-90)} title="Rotar 90° antihorario">
+          <RotateCcw size={15} />
+        </button>
+        <button className="tb-btn" onClick={() => mirrorSelected('x')} title="Espejar horizontal (X)">
+          <FlipHorizontal2 size={15} />
+        </button>
+        <button className="tb-btn" onClick={() => mirrorSelected('y')} title="Espejar vertical (Y)">
+          <FlipVertical2 size={15} />
+        </button>
+        <span className="tb-sep" />
+        <button className="tb-btn" onClick={() => setViewport({ zoom: Math.min(3, viewport.zoom * 1.2) })} title="Acercar">
+          <ZoomIn size={15} />
+        </button>
+        <button className="tb-btn" onClick={() => setViewport({ zoom: Math.max(0.3, viewport.zoom / 1.2) })} title="Alejar">
+          <ZoomOut size={15} />
+        </button>
+        <button className="tb-btn" onClick={onZoomFit} title="Zoom a todo (F8)">
+          <Maximize2 size={15} />
+        </button>
+        <button
+          className={`tb-btn ${project.settings.showGrid ? 'active' : ''}`}
+          onClick={() => updateSettings({ showGrid: !project.settings.showGrid })}
+          title="Rejilla"
+        >
+          <Grid3x3 size={15} />
+        </button>
+        <span className="tb-sep" />
+        <button
+          className="tb-pill"
+          onClick={() =>
+            updateSettings({ standard: project.settings.standard === 'IEC' ? 'ANSI' : 'IEC' })
+          }
+          title="Cambiar norma de símbolos (IEC 60617 / ANSI IEEE 315)"
+        >
+          {project.settings.standard === 'IEC' ? 'IEC 60617' : 'ANSI 315'}
+        </button>
+        <button
+          className="tb-btn"
+          onClick={() =>
+            updateSettings({ theme: project.settings.theme === 'dark' ? 'light' : 'dark' })
+          }
+          title="Alternar tema oscuro / claro"
+        >
+          {project.settings.theme === 'dark' ? <Sun size={15} /> : <Moon size={15} />}
+        </button>
+        <button className="tb-btn" onClick={onExportPng} title="Exportar esquema PNG">
+          <Download size={15} />
+        </button>
+      </div>
+    </header>
+  );
+};
