@@ -29,24 +29,33 @@ let timerHandle: ReturnType<typeof setInterval> | null = null;
 function stopLoop(): void {
   running = false;
   if (timerHandle !== null) {
-    clearInterval(timerHandle);
+    clearTimeout(timerHandle);
     timerHandle = null;
   }
+}
+
+function scheduleNextTick(delayMs: number): void {
+  if (!running) return;
+  timerHandle = setTimeout(() => {
+    if (!running) return;
+    const t0 = performance.now();
+    // Presupuesto máximo de 18 ms por frame para no saturar el Worker ni apilar mensajes
+    const frame = sim.runSteps(undefined, undefined, 18);
+    self.postMessage({ type: 'FRAME', frame } satisfies WorkerResponse);
+    if (frame.errors.length > 0) {
+      stopLoop();
+      self.postMessage({ type: 'STATUS', running: false } satisfies WorkerResponse);
+      return;
+    }
+    const elapsed = performance.now() - t0;
+    scheduleNextTick(Math.max(4, Math.round(30 - elapsed)));
+  }, delayMs);
 }
 
 function startLoop(): void {
   if (running) return;
   running = true;
-  // ~33 fps de emisión de frames hacia la UI
-  timerHandle = setInterval(() => {
-    if (!running) return;
-    const frame = sim.runSteps();
-    self.postMessage({ type: 'FRAME', frame } satisfies WorkerResponse);
-    if (frame.errors.length > 0) {
-      stopLoop();
-      self.postMessage({ type: 'STATUS', running: false } satisfies WorkerResponse);
-    }
-  }, 30);
+  scheduleNextTick(0);
 }
 
 self.onmessage = (ev: MessageEvent<WorkerRequest>) => {

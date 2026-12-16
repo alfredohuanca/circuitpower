@@ -9,7 +9,7 @@ import { getControllerLayout } from '../core/controllerLayout';
 import { getMcuBoardSpec } from '../mcu/boards';
 import { getPlcLayout } from '../plc/layout';
 import { computeWireJumps, getComponentPinPositions } from '../core/geometry';
-import { extractNetlist } from '../core/netlist';
+import { extractNetlist, type NetlistResult } from '../core/netlist';
 import { formatCurrent, formatPower, formatSI, formatVoltage } from '../core/si';
 import type {
   ColorMode,
@@ -66,6 +66,26 @@ const VERTICAL_CIRCLE_SYMBOLS = new Set([
   'battery',
   'motor_dc',
 ]);
+
+type WireJumpsMap = ReturnType<typeof computeWireJumps>;
+interface CachedSheetTopo {
+  netlist: NetlistResult;
+  wireJumps: WireJumpsMap;
+}
+
+const sheetTopoCache = new WeakMap<Sheet, CachedSheetTopo>();
+const EMPTY_WIRE_JUMPS: WireJumpsMap = new Map();
+
+function getCachedSheetTopology(sheet: Sheet): CachedSheetTopo {
+  let cached = sheetTopoCache.get(sheet);
+  if (!cached) {
+    const netlist = extractNetlist(sheet, getDefinitionById);
+    const wireJumps = computeWireJumps(sheet.wires, netlist.wireNodes);
+    cached = { netlist, wireJumps };
+    sheetTopoCache.set(sheet, cached);
+  }
+  return cached;
+}
 
 export function renderSchematicCanvas(
   ctx: CanvasRenderingContext2D,
@@ -132,9 +152,9 @@ export function renderSchematicCanvas(
     }
   }
 
-  // Extraer netlist para uniones reales, saltos de cruces y pines desconectados
-  const netlist = extractNetlist(sheet, getDefinitionById);
-  const wireJumps = opts.isOverview ? new Map() : computeWireJumps(sheet.wires, netlist.wireNodes);
+  // Extraer netlist y saltos de cruce con caché por referencia de hoja
+  const { netlist, wireJumps: cachedJumps } = getCachedSheetTopology(sheet);
+  const wireJumps = opts.isOverview ? EMPTY_WIRE_JUMPS : cachedJumps;
 
   // 3. Figuras 2D decorativas
   ctx.strokeStyle = isDark ? '#5a7899' : '#4a607a';

@@ -163,18 +163,24 @@ export function stepMcuBoard(
     return;
   }
 
-  // Compilar con caché si el código cambió
-  const src = inp.sketchCode.trim() ? inp.sketchCode : getDefaultSketchForBoard(spec);
+  // Compilar con caché si el código cambió (evita .trim() si coincide con la caché)
+  let src = inp.sketchCode;
   if (src !== state.lastSource) {
-    state.lastSource = src;
-    const res = compileMcuSketch(src);
-    state.compiledProgram = res.program;
-    state.compileError = res.errors[0] ?? '';
-    resetMcuExecution(state, spec);
+    src = src.trim() ? src : getDefaultSketchForBoard(spec);
+    if (src !== state.lastSource) {
+      state.lastSource = src;
+      const res = compileMcuSketch(src);
+      state.compiledProgram = res.program;
+      state.compileError = res.errors[0] ?? '';
+      resetMcuExecution(state, spec);
+    }
   }
 
   const program = state.compiledProgram as CompiledSketch | null;
   if (!program || state.compileError) return;
+
+  // Salida rápida durante delay() sin instanciar closures del intérprete AST
+  if (state.setupDone && state.simTimeMs < state.waitUntilMs) return;
 
   let opsCount = 0;
   const bumpOp = () => {

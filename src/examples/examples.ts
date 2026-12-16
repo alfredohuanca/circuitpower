@@ -1546,7 +1546,7 @@ export const EXAMPLE_CIRCUITS: ExampleCircuit[] = [
     description:
       'Arduino UNO R3 leyendo potenciómetro en A0 (10-bit), regulando ciclo PWM en D9 y parpadeando LED en D13 con Monitor Serie.',
     dt: 200e-6,
-    stepsPerFrame: 25,
+    stepsPerFrame: 50,
     build: () =>
       buildProject(
         'Arduino UNO R3 — Control PWM desde ADC A0 y Blink D13',
@@ -1610,7 +1610,7 @@ export const EXAMPLE_CIRCUITS: ExampleCircuit[] = [
     description:
       'ESP32-WROOM a 3,3 V leyendo potenciómetro en GPIO34 (0..4095), reproduciendo DAC analógico en GPIO25 y enviando telemetría serie.',
     dt: 200e-6,
-    stepsPerFrame: 25,
+    stepsPerFrame: 50,
     build: () =>
       buildProject(
         'ESP32-WROOM-32 — ADC 12-bit, DAC GPIO25 y Serie',
@@ -1661,7 +1661,7 @@ export const EXAMPLE_CIRCUITS: ExampleCircuit[] = [
     description:
       'STM32F103C8T6 Blue Pill a 3,3 V usando resistencia pull-up interna en PA0 y controlando carga LED en PC13.',
     dt: 200e-6,
-    stepsPerFrame: 25,
+    stepsPerFrame: 50,
     build: () =>
       buildProject(
         'STM32F103 Blue Pill — INPUT_PULLUP PA0 y Salida PC13',

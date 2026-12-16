@@ -24,8 +24,6 @@ import { ScopeDock } from './ui/ScopeDock';
 export const App: React.FC = () => {
   const simCtrl = useSimulationWorker();
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const frame = useAppStore((s) => s.frame);
-  const sheet = useAppStore((s) => s.getActiveSheet());
   const setViewport = useAppStore((s) => s.setViewport);
   const title = useAppStore((s) => s.project.metadata.title);
   const showLeftPanel = useAppStore((s) => s.showLeftPanel);
@@ -65,25 +63,29 @@ export const App: React.FC = () => {
   }, []);
 
   // Empujar entradas eléctricas reales hacia cualquier PLC conectado al puente Online
+  // (suscripción imperativa para NO re-renderizar App a 33 fps)
   useEffect(() => {
-    if (!frame || !running) return;
-    for (const comp of sheet.components) {
-      const def = getDefinitionById(comp.definitionId);
-      if (def?.modelType !== 'plc_modular') continue;
-      if (!plcBridgeManager.getInfo(comp.id).connected) continue;
-      const vs = frame.visualStates[comp.id];
-      if (typeof vs?.memSnapshotJson !== 'string') continue;
-      try {
-        const mem = JSON.parse(vs.memSnapshotJson) as {
-          I?: Record<string, boolean>;
-          IW?: Record<string, number>;
-        };
-        plcBridgeManager.pushInputs(comp.id, mem.I ?? {}, mem.IW ?? {});
-      } catch {
-        // ignore
+    return useAppStore.subscribe((state, prev) => {
+      if (state.frame === prev.frame || !state.frame || !state.running) return;
+      const activeSheet = state.getActiveSheet();
+      for (const comp of activeSheet.components) {
+        const def = getDefinitionById(comp.definitionId);
+        if (def?.modelType !== 'plc_modular') continue;
+        if (!plcBridgeManager.getInfo(comp.id).connected) continue;
+        const vs = state.frame.visualStates[comp.id];
+        if (typeof vs?.memSnapshotJson !== 'string') continue;
+        try {
+          const mem = JSON.parse(vs.memSnapshotJson) as {
+            I?: Record<string, boolean>;
+            IW?: Record<string, number>;
+          };
+          plcBridgeManager.pushInputs(comp.id, mem.I ?? {}, mem.IW ?? {});
+        } catch {
+          // ignore
+        }
       }
-    }
-  }, [frame, running, sheet]);
+    });
+  }, []);
 
   const handleExportPng = () => {
     const canvas = canvasRef.current;

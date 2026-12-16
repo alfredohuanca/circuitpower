@@ -3,8 +3,9 @@
 CircuitMay combina la simulación eléctrica física (24 VDC, sensores `4–20 mA`, `0–10 VDC`, electroválvulas y relés) con un entorno PLC completo en dos modalidades:
 
 1. **Modo Interno 100 % Web (sin instalar nada)**:
-   - Programación visual en **Escalera (LAD / KOP)** con energización en vivo.
-   - Programación en **Texto Estructurado SCL** (`IEC 61131-3`), compatible con bloques de TIA Portal / STEP 7 (`FC105`, `FC106`, `NORM_X`, `SCALE_X`, `TON`, `TOF`, `TP`, `CTU`, `CTD`, `R_TRIG`, `F_TRIG`).
+   - Estación de ingeniería con apariencia seleccionable en tiempo real entre **TIA Portal** (defecto para `PLC-1200`, `PLC-1500`, `PLC-ET200`), **STEP 7 Clásico** (defecto para `PLC-400`, `PLC-300`) y **Oscuro**, con **Árbol del Proyecto**, vista de bastidor **Configuración de dispositivos / HW Config**, **Ventana de Inspección** y barra de estado de CPU.
+   - Programación visual en **Escalera (LAD / KOP)** con símbolos vectoriales reales, **Catálogo de Instrucciones** lateral, etiquetas simbólicas encima de cada contacto/bobina y botones **Observar ON/OFF (gafas)** con flujo verde sólido (`TRUE`) y azul discontinuo (`FALSE`).
+   - Programación en **Texto Estructurado SCL** (`IEC 61131-3`), compatible con bloques de TIA Portal / STEP 7 (`FC105`, `FC106`, `NORM_X`, `SCALE_X`, `TON`, `TOF`, `TP`, `CTU`, `CTD`, `R_TRIG`, `F_TRIG`), más **Variables PLC / Tabla de Símbolos** y **Watch Table / VAT**.
    - Importación directa de archivos `.scl`, transpilación automática de **AWL / STL** clásico de S7-300/400 a SCL, importación de tablas de símbolos `.csv` / `.sdf` y exportación de `.scl` listo para STEP 7 / TIA Portal.
 2. **Modo Online Externo (Puente Local `npm run bridge`)**:
    - Sincronización cíclica en tiempo real entre el esquema eléctrico de CircuitMay y **STEP 7 + PLCSIM + NetToPLCsim**, **TIA Portal + PLCSIM Advanced**, **OPC UA**, **Modbus TCP**, o un **PLC físico** S7-300/400/1200/1500.

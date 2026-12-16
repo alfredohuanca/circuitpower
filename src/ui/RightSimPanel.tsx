@@ -8,7 +8,7 @@
  * - Mensajes de error de simulación y panel ERC con navegación al elemento
  */
 
-import React, { useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   FastForward,
@@ -19,6 +19,7 @@ import {
   ShieldAlert,
   StepForward,
 } from 'lucide-react';
+import type { SimulationFrame } from '../core/types';
 import { getControllerLayout } from '../core/controllerLayout';
 import { getPlcLayout } from '../plc/layout';
 import { formatPower, formatTime, parseSI } from '../core/si';
@@ -43,7 +44,8 @@ export const RightSimPanel: React.FC<Props> = ({ simCtrl }) => {
   const setDt = useAppStore((s) => s.setDt);
   const integration = useAppStore((s) => s.integration);
   const setIntegration = useAppStore((s) => s.setIntegration);
-  const frame = useAppStore((s) => s.frame);
+  const [frame, setFrame] = useState<SimulationFrame | null>(() => useAppStore.getState().frame);
+  const lastUiSyncRef = useRef(0);
   const sheet = useAppStore((s) => s.getActiveSheet());
   const ercMessages = useAppStore((s) => s.ercMessages);
   const setSelectedIds = useAppStore((s) => s.setSelectedIds);
@@ -53,42 +55,68 @@ export const RightSimPanel: React.FC<Props> = ({ simCtrl }) => {
 
   const [runToInput, setRunToInput] = useState('10m');
 
+  // Limita actualizaciones del panel numérico a ~10 Hz durante la simulación continua
+  useEffect(() => {
+    return useAppStore.subscribe((state, prev) => {
+      if (state.frame === prev.frame) return;
+      const now = performance.now();
+      const urgent =
+        !state.running ||
+        !state.frame ||
+        state.frame.errors.length > 0 ||
+        now - lastUiSyncRef.current >= 100;
+      if (urgent) {
+        lastUiSyncRef.current = now;
+        setFrame(state.frame);
+      }
+    });
+  }, []);
+
   // Potencia total disipada (suma de potencias positivas)
   const totalPower = frame
     ? Object.values(frame.componentPowers).reduce((acc, p) => (p > 0 ? acc + p : acc), 0)
     : 0;
 
   // Potenciómetros, sensores y controladores industriales presentes en la hoja para control en vivo
-  const pots = sheet.components.filter(
-    (c) => getDefinitionById(c.definitionId)?.modelType === 'potentiometer'
-  );
-  const loopSensors = sheet.components.filter(
-    (c) => getDefinitionById(c.definitionId)?.modelType === 'sensor_4_20ma'
-  );
-  const voltSensors = sheet.components.filter(
-    (c) => getDefinitionById(c.definitionId)?.modelType === 'sensor_volt'
-  );
-  const fuelSensors = sheet.components.filter(
-    (c) => getDefinitionById(c.definitionId)?.modelType === 'sensor_fuel_0_10v'
-  );
-  const proxSensors = sheet.components.filter(
-    (c) => getDefinitionById(c.definitionId)?.modelType === 'sensor_prox_3w'
-  );
-  const procSwitches = sheet.components.filter(
-    (c) => getDefinitionById(c.definitionId)?.modelType === 'sensor_switch_2w'
-  );
-  const rockerSwitches = sheet.components.filter(
-    (c) => getDefinitionById(c.definitionId)?.modelType === 'rocker_switch'
-  );
-  const industrialCtrls = sheet.components.filter(
-    (c) => getDefinitionById(c.definitionId)?.modelType === 'industrial_controller'
-  );
-  const plcModules = sheet.components.filter(
-    (c) => getDefinitionById(c.definitionId)?.modelType === 'plc_modular'
-  );
-  const mcuBoards = sheet.components.filter(
-    (c) => getDefinitionById(c.definitionId)?.modelType === 'mcu_board'
-  );
+  const {
+    pots,
+    loopSensors,
+    voltSensors,
+    fuelSensors,
+    proxSensors,
+    procSwitches,
+    rockerSwitches,
+    industrialCtrls,
+    plcModules,
+    mcuBoards,
+  } = useMemo(() => {
+    const out = {
+      pots: [] as typeof sheet.components,
+      loopSensors: [] as typeof sheet.components,
+      voltSensors: [] as typeof sheet.components,
+      fuelSensors: [] as typeof sheet.components,
+      proxSensors: [] as typeof sheet.components,
+      procSwitches: [] as typeof sheet.components,
+      rockerSwitches: [] as typeof sheet.components,
+      industrialCtrls: [] as typeof sheet.components,
+      plcModules: [] as typeof sheet.components,
+      mcuBoards: [] as typeof sheet.components,
+    };
+    for (const c of sheet.components) {
+      const m = getDefinitionById(c.definitionId)?.modelType;
+      if (m === 'potentiometer') out.pots.push(c);
+      else if (m === 'sensor_4_20ma') out.loopSensors.push(c);
+      else if (m === 'sensor_volt') out.voltSensors.push(c);
+      else if (m === 'sensor_fuel_0_10v') out.fuelSensors.push(c);
+      else if (m === 'sensor_prox_3w') out.proxSensors.push(c);
+      else if (m === 'sensor_switch_2w') out.procSwitches.push(c);
+      else if (m === 'rocker_switch') out.rockerSwitches.push(c);
+      else if (m === 'industrial_controller') out.industrialCtrls.push(c);
+      else if (m === 'plc_modular') out.plcModules.push(c);
+      else if (m === 'mcu_board') out.mcuBoards.push(c);
+    }
+    return out;
+  }, [sheet.components]);
   const setPlcIdeCompId = useAppStore((s) => s.setPlcIdeCompId);
   const setMcuIdeCompId = useAppStore((s) => s.setMcuIdeCompId);
 
@@ -139,8 +167,18 @@ export const RightSimPanel: React.FC<Props> = ({ simCtrl }) => {
         </div>
 
         <div className="sim-btn-row">
-          <button className="secondary-btn full-w" onClick={() => simCtrl.step()}>
+          <button className="secondary-btn" onClick={() => simCtrl.step()}>
             <StepForward size={13} /> Paso único
+          </button>
+          <button
+            className="secondary-btn"
+            onClick={() => {
+              setDt(1e-3);
+              setSimSpeed(30);
+            }}
+            title="Ajusta dt = 1 ms y 30 pasos/f para ver delays de MCU/PLC en tiempo real (~1×)"
+          >
+            Tiempo real (1×)
           </button>
         </div>
 
@@ -177,7 +215,7 @@ export const RightSimPanel: React.FC<Props> = ({ simCtrl }) => {
           <input
             type="range"
             min={1}
-            max={60}
+            max={120}
             value={simSpeed}
             onChange={(e) => setSimSpeed(Number(e.target.value))}
           />
@@ -207,7 +245,9 @@ export const RightSimPanel: React.FC<Props> = ({ simCtrl }) => {
             <option value={20e-6}>20 µs (estándar)</option>
             <option value={50e-6}>50 µs</option>
             <option value={100e-6}>100 µs (60 Hz / AC)</option>
+            <option value={200e-6}>200 µs (MCU / PWM)</option>
             <option value={500e-6}>500 µs</option>
+            <option value={1e-3}>1 ms (MCU / PLC tiempo real)</option>
             <option value={2e-3}>2 ms (digital lento)</option>
             <option value={5e-3}>5 ms</option>
           </select>

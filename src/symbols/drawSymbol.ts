@@ -1795,25 +1795,46 @@ export function drawComponentSymbol(
       ctx.fillText('L+ 24V', 0, -(halfH - 0.45) * u);
       ctx.fillText('M 0V', 0, (halfH - 0.42) * u);
 
+      // Franja identificativa de familia (TIA S7-1200/1500/ET200 vs STEP 7 S7-300/400)
+      const plcProfile = String(def.fixedParams?.plcProfile ?? effectiveParams.plcProfile ?? 's7_400');
+      const isModernTia = plcProfile === 's7_1200' || plcProfile === 's7_1500' || plcProfile === 'et200';
+      ctx.save();
+      ctx.fillStyle = isModernTia ? 'rgba(0, 153, 153, 0.22)' : 'rgba(30, 58, 138, 0.24)';
+      ctx.fillRect(-2.45 * u, -(halfH - 0.78) * u, 4.9 * u, 0.72 * u);
+      ctx.strokeStyle = isModernTia ? '#00a3a3' : '#60a5fa';
+      ctx.lineWidth = Math.max(1, 0.04 * u);
+      ctx.strokeRect(-2.45 * u, -(halfH - 0.78) * u, 4.9 * u, 0.72 * u);
+      ctx.restore();
+
       // Cabecera CPU + LEDs PWR / RUN / STOP / SF / BF
       const headerY = -(halfH - 1.15) * u;
-      ctx.fillStyle = '#38bdf8';
-      ctx.font = `700 ${Math.round(u * 0.52)}px ${UI_FONT}`;
-      ctx.fillText(def.name, 0, headerY, 4.8 * u);
+      ctx.fillStyle = isModernTia ? '#2dd4bf' : '#60a5fa';
+      ctx.font = `700 ${Math.round(u * 0.5)}px ${UI_FONT}`;
+      ctx.fillText(def.name, 0, headerY, 4.6 * u);
 
-      const ledY = -(halfH - 1.85);
+      const ledY = -(halfH - 1.88);
       const leds: Array<{ x: number; lbl: string; col: string }> = [
-        { x: -1.65, lbl: 'PWR', col: hasLive ? (powered ? '#22c55e' : '#ef4444') : '#64748b' },
-        { x: -0.55, lbl: 'RUN', col: hasLive && powered && cpuRun ? '#22c55e' : '#334155' },
-        { x: 0.55, lbl: 'STOP', col: hasLive && powered && !cpuRun ? '#f59e0b' : '#334155' },
-        { x: 1.65, lbl: 'SF', col: hasLive && sf ? '#ef4444' : '#334155' },
+        { x: -1.8, lbl: 'PWR', col: hasLive ? (powered ? '#22c55e' : '#ef4444') : '#64748b' },
+        { x: -0.9, lbl: 'RUN', col: hasLive && powered && cpuRun ? '#22c55e' : '#334155' },
+        { x: 0.0, lbl: 'STOP', col: hasLive && powered && !cpuRun ? '#f59e0b' : '#334155' },
+        { x: 0.9, lbl: 'SF', col: hasLive && sf ? '#ef4444' : '#334155' },
+        { x: 1.8, lbl: 'BF', col: hasLive && bf ? '#f59e0b' : '#334155' },
       ];
       for (const l of leds) {
-        circle(l.x, ledY, 0.14, true, l.col);
+        circle(l.x, ledY, 0.13, true, l.col);
         ctx.fillStyle = '#94a3b8';
-        ctx.font = `600 ${Math.round(u * 0.24)}px ${UI_FONT}`;
-        ctx.fillText(l.lbl, l.x * u, (ledY + 0.36) * u);
+        ctx.font = `600 ${Math.round(u * 0.22)}px ${UI_FONT}`;
+        ctx.fillText(l.lbl, l.x * u, (ledY + 0.35) * u);
       }
+
+      // Micro-display central de estado (estilo pantalla frontal S7-1500 / S7-400)
+      ctx.save();
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.55)';
+      ctx.strokeStyle = isModernTia ? 'rgba(45, 212, 191, 0.55)' : 'rgba(96, 165, 250, 0.45)';
+      ctx.lineWidth = Math.max(1, 0.03 * u);
+      ctx.fillRect(-1.95 * u, -0.82 * u, 3.9 * u, 2.25 * u);
+      ctx.strokeRect(-1.95 * u, -0.82 * u, 3.9 * u, 2.25 * u);
+      ctx.restore();
 
       // Bloque central de estado
       const modeLbl =
@@ -1830,7 +1851,9 @@ export function drawComponentSymbol(
           ? bridgeConnected
             ? '#22c55e'
             : '#f59e0b'
-          : '#38bdf8';
+          : isModernTia
+            ? '#2dd4bf'
+            : '#38bdf8';
       ctx.font = `700 ${Math.round(u * 0.38)}px ${MONO_FONT}`;
       ctx.fillText(modeLbl, 0, -0.35 * u, 3.6 * u);
 

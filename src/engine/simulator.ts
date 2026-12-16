@@ -6,9 +6,9 @@
 import { getControllerLayout } from '../core/controllerLayout';
 import { getMcuBoardSpec } from '../mcu/boards';
 import { buildMcuVisualSnapshot, createInitialMcuState, stepMcuBoard } from '../mcu/runtime';
-import type { McuRuntimeState } from '../mcu/types';
+import type { McuBoardSpec, McuRuntimeState } from '../mcu/types';
 import { siemensCountsToMa, siemensCountsToVolts } from '../plc/analog';
-import { getPlcLayout, normalizePlcAddress } from '../plc/layout';
+import { getPlcLayout, normalizePlcAddress, type PlcLayout } from '../plc/layout';
 import { buildPlcVisualSnapshot, createInitialPlcState, stepPlcModular } from '../plc/runtime';
 import type { PlcExecutionMode, PlcRuntimeState } from '../plc/types';
 import { extractNetlist, type NetlistResult } from '../core/netlist';
@@ -37,9 +37,9 @@ import {
   type IndustrialControllerState,
 } from '../models/industrial';
 import { evalDiode, evalIGBT, evalMosfetChannel } from '../models/semiconductors';
-import { solveLinearSystem } from './linearSolver';
+import { factorizeLU, solveLU, type LUFactorization } from './linearSolver';
 import { MNASystem } from './mnaMatrix';
-import { computeWireSegmentCurrents } from './wireFlow';
+import { CompiledWireFlow, compileWireFlow } from './wireFlow';
 
 interface RuntimeState {
   // Capacitores e inductores (memoria de integración)
@@ -69,6 +69,7 @@ interface RuntimeState {
   ctrl?: IndustrialControllerState;
   plc?: PlcRuntimeState;
   mcu?: McuRuntimeState;
+  mcuStepAccumSec?: number;
   // Instrumentos virtuales (True-RMS, frecuencímetro, vatímetro)
   rmsSq: number;
   pAvg: number;
@@ -84,6 +85,10 @@ interface CompiledElement {
   comp: ComponentInstance;
   def: ComponentDefinition;
   nodes: number[];
+  /** Cachés de especificación para evitar búsquedas/allocations por paso */
+  mcuSpec?: McuBoardSpec;
+  mcuPinVoltBuf?: Record<string, number>;
+  plcLayout?: PlcLayout;
   /** Índice de fila de fuente de voltaje en MNA (-1 si no usa) */
   vIdx: number;
   /** Índices extra para dispositivos con múltiples fuentes (ej. trifásica, transformador, 4-bit counter) */
@@ -91,12 +96,47 @@ interface CompiledElement {
   state: RuntimeState;
 }
 
+const NONLINEAR_MODEL_TYPES = new Set([
+  'diode',
+  'zener',
+  'led',
+  'bridge_rectifier',
+  'bjt_npn',
+  'bjt_pnp',
+  'mosfet_n',
+  'mosfet_p',
+  'jfet_n',
+  'igbt',
+  'igbt_half_bridge',
+  'igbt_3phase_bridge',
+  'scr',
+  'triac',
+  'diac',
+  'opamp',
+  'comparator',
+  'sensor_4_20ma',
+  'sensor_volt',
+  'sensor_fuel_0_10v',
+  'sensor_prox_3w',
+  'rocker_switch',
+  'diode_dual',
+  'dcdc_converter',
+  'industrial_controller',
+]);
+
 export class CircuitSimulator {
   private sheet: Sheet | null = null;
   private getDef: ((id: string) => ComponentDefinition | undefined) | null = null;
   private netlist: NetlistResult | null = null;
   private elements: CompiledElement[] = [];
   private mna: MNASystem | null = null;
+  private nodeRemap: Int32Array = new Int32Array(0);
+  private hasNonlinear = false;
+  private compiledWireFlow: CompiledWireFlow | null = null;
+  private luCache: LUFactorization | null = null;
+  private lastMatrixA: Float64Array = new Float64Array(0);
+  private xGuessBuf: Float64Array = new Float64Array(0);
+  private solBuf: Float64Array = new Float64Array(0);
   private lastSolution: Float64Array<ArrayBufferLike> = new Float64Array(0);
   private time = 0;
   private stepCount = 0;
@@ -149,6 +189,9 @@ export class CircuitSimulator {
     if (sheet.components.length === 0) {
       this.elements = [];
       this.mna = null;
+      this.compiledWireFlow = null;
+      this.luCache = null;
+      this.nodeRemap = new Int32Array(0);
       return [];
     }
 
@@ -159,17 +202,62 @@ export class CircuitSimulator {
       });
       this.elements = [];
       this.mna = null;
+      this.compiledWireFlow = null;
+      this.luCache = null;
+      this.nodeRemap = new Int32Array(0);
       return this.errors;
     }
+
+    // Poda de pines sueltos de MCU/PLC para evitar matrices MNA enormes O(N^3)
+    const connectedNodes = new Set<number>();
+    for (const nid of Object.values(netlist.wireNodes)) connectedNodes.add(nid);
+    for (const nid of Object.values(netlist.namedNets)) connectedNodes.add(nid);
+    for (const [nidStr, cnt] of Object.entries(netlist.nodePinCounts)) {
+      if (cnt > 1) connectedNodes.add(Number(nidStr));
+    }
+
+    const keepOrigNodes = new Set<number>();
+    for (const comp of sheet.components) {
+      const def = getDef(comp.definitionId);
+      if (!def || def.modelType === 'placeholder') continue;
+      const origNodes = netlist.componentPinNodes[comp.id] ?? [];
+      if (def.modelType === 'mcu_board' || def.modelType === 'plc_modular') {
+        for (let i = 0; i < origNodes.length; i++) {
+          const nid = origNodes[i];
+          if (nid > 0 && (i < 2 || connectedNodes.has(nid))) {
+            keepOrigNodes.add(nid);
+          }
+        }
+      } else {
+        for (const nid of origNodes) {
+          if (nid > 0) keepOrigNodes.add(nid);
+        }
+      }
+    }
+
+    const remap = new Int32Array(netlist.nodeCount + 1);
+    remap[0] = 0;
+    let compactNodeCount = 0;
+    for (let orig = 1; orig <= netlist.nodeCount; orig++) {
+      if (keepOrigNodes.has(orig)) {
+        remap[orig] = ++compactNodeCount;
+      } else {
+        remap[orig] = -1;
+      }
+    }
+    this.nodeRemap = remap;
 
     // Asignar índices de fuentes de voltaje (branch currents)
     let vsrcCount = 0;
     const compiled: CompiledElement[] = [];
+    let anyNonlinear = false;
 
     for (const comp of sheet.components) {
       const def = getDef(comp.definitionId);
       if (!def || def.modelType === 'placeholder') continue;
-      const nodes = netlist.componentPinNodes[comp.id] ?? [];
+      const origNodes = netlist.componentPinNodes[comp.id] ?? [];
+      const nodes = origNodes.map((nid) => (nid > 0 ? remap[nid] : nid));
+      if (NONLINEAR_MODEL_TYPES.has(def.modelType)) anyNonlinear = true;
       let vIdx = -1;
       const extraVIdx: number[] = [];
 
@@ -216,11 +304,17 @@ export class CircuitSimulator {
           break;
       }
 
+      const mcuSpec = def.modelType === 'mcu_board' ? getMcuBoardSpec(def.id) : undefined;
+      const plcLayout =
+        def.modelType === 'plc_modular' ? getPlcLayout(comp.params, def.fixedParams) : undefined;
       const initV = Number(comp.params.initialVoltage ?? 0);
       compiled.push({
         comp,
         def,
         nodes,
+        mcuSpec,
+        mcuPinVoltBuf: mcuSpec ? {} : undefined,
+        plcLayout,
         vIdx,
         extraVIdx,
         state: {
@@ -249,11 +343,8 @@ export class CircuitSimulator {
             def.modelType === 'plc_modular'
               ? createInitialPlcState()
               : undefined,
-          mcu: (() => {
-            if (def.modelType !== 'mcu_board') return undefined;
-            const spec = getMcuBoardSpec(def.id);
-            return spec ? createInitialMcuState(spec) : undefined;
-          })(),
+          mcu: mcuSpec ? createInitialMcuState(mcuSpec) : undefined,
+          mcuStepAccumSec: 0,
           rmsSq: 0,
           pAvg: 0,
           freqHz: 0,
@@ -267,8 +358,14 @@ export class CircuitSimulator {
     }
 
     this.elements = compiled;
-    this.mna = new MNASystem(netlist.nodeCount, vsrcCount);
+    this.hasNonlinear = anyNonlinear;
+    this.mna = new MNASystem(compactNodeCount, vsrcCount);
     this.lastSolution = new Float64Array(this.mna.size);
+    this.xGuessBuf = new Float64Array(this.mna.size);
+    this.solBuf = new Float64Array(this.mna.size);
+    this.lastMatrixA = new Float64Array(0);
+    this.luCache = null;
+    this.compiledWireFlow = compileWireFlow(sheet, getDef);
     for (const adapter of this.cosimAdapters) adapter.reset();
 
     return this.errors;
@@ -317,11 +414,8 @@ export class CircuitSimulator {
           el.def.modelType === 'plc_modular'
             ? createInitialPlcState()
             : undefined,
-        mcu: (() => {
-          if (el.def.modelType !== 'mcu_board') return undefined;
-          const spec = getMcuBoardSpec(el.def.id);
-          return spec ? createInitialMcuState(spec) : undefined;
-        })(),
+        mcu: el.mcuSpec ? createInitialMcuState(el.mcuSpec) : undefined,
+        mcuStepAccumSec: 0,
         rmsSq: 0,
         pAvg: 0,
         freqHz: 0,
@@ -403,78 +497,76 @@ export class CircuitSimulator {
     const mna = this.mna;
     const tNext = this.time + dt;
     const isTrap = this.config.integration === 'trapezoidal';
-    const hasNonlinear = this.elements.some((e) =>
-      [
-        'diode',
-        'zener',
-        'led',
-        'bridge_rectifier',
-        'bjt_npn',
-        'bjt_pnp',
-        'mosfet_n',
-        'mosfet_p',
-        'jfet_n',
-        'igbt',
-        'igbt_half_bridge',
-        'igbt_3phase_bridge',
-        'scr',
-        'triac',
-        'diac',
-        'opamp',
-        'comparator',
-        'sensor_4_20ma',
-        'sensor_volt',
-        'sensor_fuel_0_10v',
-        'sensor_prox_3w',
-        'rocker_switch',
-        'diode_dual',
-        'dcdc_converter',
-        'industrial_controller',
-        'plc_modular',
-        'mcu_board',
-      ].includes(e.def.modelType)
-    );
+    const hasNonlinear = this.hasNonlinear;
 
     const maxIter = hasNonlinear ? this.config.maxNewtonIterations : 1;
-    let xGuess: Float64Array<ArrayBufferLike> = new Float64Array(this.lastSolution);
+    if (this.xGuessBuf.length !== mna.size) this.xGuessBuf = new Float64Array(mna.size);
+    if (this.solBuf.length !== mna.size) this.solBuf = new Float64Array(mna.size);
+    const xGuess = this.xGuessBuf;
+    xGuess.set(this.lastSolution);
     let converged = false;
 
     for (let iter = 0; iter < maxIter; iter++) {
       mna.clear();
       mna.stampGmin(1e-11);
 
-      for (const el of this.elements) {
-        this.stampElement(mna, el, xGuess, tNext, dt, isTrap);
+      for (let i = 0; i < this.elements.length; i++) {
+        this.stampElement(mna, this.elements[i], xGuess, tNext, dt, isTrap);
       }
 
-      const sol = solveLinearSystem(mna.A, mna.b, mna.size);
-      if (!sol.ok) {
-        const isVLoop = (sol.singularIndex ?? 0) >= mna.nodeCount;
-        this.errors = [
-          {
-            code: isVLoop ? 'VOLTAGE_LOOP' : 'SINGULAR_MATRIX',
-            message: isVLoop
-              ? 'Lazo de fuentes de voltaje sin resistencia.'
-              : 'Matriz singular: verifique nodos flotantes o cortocircuitos.',
-          },
-        ];
-        return false;
+      // Reutilizar factorización LU previa cuando la matriz A no cambió (p.ej. circuitos lineales o entre conmutaciones)
+      let matrixSame =
+        this.luCache !== null &&
+        this.luCache.ok &&
+        this.luCache.n === mna.size &&
+        this.lastMatrixA.length === mna.A.length;
+      if (matrixSame) {
+        const A = mna.A;
+        const prevA = this.lastMatrixA;
+        for (let i = 0; i < A.length; i++) {
+          if (A[i] !== prevA[i]) {
+            matrixSame = false;
+            break;
+          }
+        }
       }
+
+      if (!matrixSame) {
+        this.luCache = factorizeLU(mna.A, mna.size, this.luCache);
+        if (!this.luCache.ok) {
+          const isVLoop = (this.luCache.singularIndex ?? 0) >= mna.nodeCount;
+          this.errors = [
+            {
+              code: isVLoop ? 'VOLTAGE_LOOP' : 'SINGULAR_MATRIX',
+              message: isVLoop
+                ? 'Lazo de fuentes de voltaje sin resistencia.'
+                : 'Matriz singular: verifique nodos flotantes o cortocircuitos.',
+            },
+          ];
+          return false;
+        }
+        if (this.lastMatrixA.length !== mna.A.length) {
+          this.lastMatrixA = new Float64Array(mna.A.length);
+        }
+        this.lastMatrixA.set(mna.A);
+      }
+
+      const solX = solveLU(this.luCache!, mna.b, this.solBuf);
 
       // Verificar convergencia en nodos
       let maxDiff = 0;
       for (let i = 0; i < mna.nodeCount; i++) {
-        const diff = Math.abs(sol.x[i] - xGuess[i]);
+        const diff = Math.abs(solX[i] - xGuess[i]);
         if (diff > maxDiff) maxDiff = diff;
       }
 
       // Amortiguamiento suave si la iteración oscila
       if (hasNonlinear && iter > 8 && maxDiff > 1.0) {
-        for (let i = 0; i < sol.x.length; i++) {
-          xGuess[i] = 0.5 * xGuess[i] + 0.5 * sol.x[i];
+        for (let i = 0; i < solX.length; i++) {
+          xGuess[i] = 0.5 * xGuess[i] + 0.5 * solX[i];
         }
       } else {
-        xGuess = sol.x;
+        xGuess.set(solX);
       }
 
       if (!hasNonlinear || maxDiff < 1e-4) {
@@ -505,7 +597,7 @@ export class CircuitSimulator {
 
     // Actualizar estados reactivos, mecánicos y digitales para el siguiente paso
     this.commitStates(xGuess, dt, isTrap);
-    this.lastSolution = xGuess;
+    this.lastSolution.set(xGuess);
     this.time = tNext;
     this.stepCount++;
 
@@ -870,13 +962,13 @@ export class CircuitSimulator {
       case 'plc_modular': {
         if (n.length < 2 || !el.state.plc) return;
         const plc = el.state.plc;
-        const layout = getPlcLayout(p, el.def.fixedParams);
+        const layout = el.plcLayout ?? getPlcLayout(p, el.def.fixedParams);
         mna.stampResistor(n[0], n[1], 120);
 
         const rShunt = Math.max(10, Number(p.rShunt ?? 250));
         for (let i = 0; i < layout.inputs.length; i++) {
           const pinNode = n[2 + i];
-          if (pinNode === undefined) continue;
+          if (pinNode === undefined || pinNode <= 0) continue;
           const ch = layout.inputs[i];
           if (ch.kind === 'ai_4_20ma') mna.stampResistor(pinNode, n[1], rShunt);
           else if (ch.kind === 'ai_0_10v') mna.stampResistor(pinNode, n[1], 1e5);
@@ -887,7 +979,7 @@ export class CircuitSimulator {
         const outBase = 2 + layout.inputs.length;
         for (let i = 0; i < layout.outputs.length; i++) {
           const pinNode = n[outBase + i];
-          if (pinNode === undefined) continue;
+          if (pinNode === undefined || pinNode <= 0) continue;
           const ch = layout.outputs[i];
           const addr = normalizePlcAddress(ch.address);
           if (ch.kind === 'do_24v') {
@@ -929,7 +1021,7 @@ export class CircuitSimulator {
       }
       case 'mcu_board': {
         if (n.length < 2 || !el.state.mcu) return;
-        const spec = getMcuBoardSpec(el.def.id);
+        const spec = el.mcuSpec ?? getMcuBoardSpec(el.def.id);
         if (!spec) return;
         const mcu = el.state.mcu;
         const live = el.comp.liveState ?? {};
@@ -947,7 +1039,7 @@ export class CircuitSimulator {
 
         for (let idx = 2; idx < spec.pins.length; idx++) {
           const pinNode = n[idx];
-          if (pinNode === undefined) continue;
+          if (pinNode === undefined || pinNode <= 0) continue;
           const pinCfg = spec.pins[idx];
           const mode = mcu.pinModes[pinCfg.id] ?? 'INPUT';
           if (!mcu.powered) {
@@ -1591,14 +1683,14 @@ export class CircuitSimulator {
         case 'plc_modular': {
           if (n.length < 2 || !el.state.plc) break;
           const live = el.comp.liveState ?? {};
-          const layout = getPlcLayout(p, el.def.fixedParams);
+          const layout = el.plcLayout ?? getPlcLayout(p, el.def.fixedParams);
           const v0 = this.getNodeV(x, n[0]);
           const v1 = this.getNodeV(x, n[1]);
           const inputVoltages: Record<string, number> = {};
           for (let i = 0; i < layout.inputs.length; i++) {
             const pinNode = n[2 + i];
             inputVoltages[layout.inputs[i].id] =
-              pinNode !== undefined ? this.getNodeV(x, pinNode) - v1 : 0;
+              pinNode !== undefined && pinNode > 0 ? this.getNodeV(x, pinNode) - v1 : 0;
           }
           const execMode = String(
             live.execMode ?? p.execMode ?? 'web_ladder'
@@ -1635,27 +1727,62 @@ export class CircuitSimulator {
         }
         case 'mcu_board': {
           if (n.length < 2 || !el.state.mcu) break;
-          const spec = getMcuBoardSpec(el.def.id);
+          const spec = el.mcuSpec ?? getMcuBoardSpec(el.def.id);
           if (!spec) break;
+          const mcu = el.state.mcu;
           const live = el.comp.liveState ?? {};
+          const sketchCode = String(live.mcuSketch ?? p.mcuSketch ?? '');
+          const resetNonce = Number(live.mcuResetNonce ?? 0);
+          const accumDt = (el.state.mcuStepAccumSec ?? 0) + dt;
+
+          const shouldRunMcu =
+            accumDt >= 0.0002 ||
+            !mcu.setupDone ||
+            resetNonce !== mcu.lastResetNonce ||
+            (sketchCode.length > 0 && sketchCode !== mcu.lastSource) ||
+            (mcu.waitUntilMs > mcu.simTimeMs && mcu.simTimeMs + accumDt * 1000 >= mcu.waitUntilMs);
+
+          if (!shouldRunMcu) {
+            el.state.mcuStepAccumSec = accumDt;
+            break;
+          }
+          el.state.mcuStepAccumSec = 0;
+
           const v0 = this.getNodeV(x, n[0]);
           const v1 = this.getNodeV(x, n[1]);
-          const pinVoltages: Record<string, number> = {};
+          const pinVoltages = el.mcuPinVoltBuf ?? (el.mcuPinVoltBuf = {});
           for (let idx = 2; idx < spec.pins.length; idx++) {
+            const pinCfg = spec.pins[idx];
             const pinNode = n[idx];
-            pinVoltages[spec.pins[idx].id] =
-              pinNode !== undefined ? this.getNodeV(x, pinNode) - v1 : 0;
+            if (pinNode !== undefined && pinNode > 0) {
+              pinVoltages[pinCfg.id] = this.getNodeV(x, pinNode) - v1;
+            } else if (!mcu.powered) {
+              pinVoltages[pinCfg.id] = 0;
+            } else {
+              const mode = mcu.pinModes[pinCfg.id] ?? 'INPUT';
+              if (mode === 'OUTPUT') {
+                pinVoltages[pinCfg.id] = mcu.pinOutDigital[pinCfg.id] ? spec.vLogic : 0;
+              } else if (mode === 'PWM') {
+                pinVoltages[pinCfg.id] = ((mcu.pinOutPwm[pinCfg.id] ?? 0) / 255) * spec.vLogic;
+              } else if (mode === 'DAC') {
+                pinVoltages[pinCfg.id] = ((mcu.pinOutDac[pinCfg.id] ?? 0) / 255) * spec.vLogic;
+              } else if (mode === 'INPUT_PULLUP') {
+                pinVoltages[pinCfg.id] = spec.vLogic;
+              } else {
+                pinVoltages[pinCfg.id] = 0;
+              }
+            }
           }
           const usbPowered =
             live.usbPowered !== undefined ? Boolean(live.usbPowered) : Boolean(p.usbPowered ?? true);
-          stepMcuBoard(el.state.mcu, spec, {
+          stepMcuBoard(mcu, spec, {
             vSup: v0 - v1,
             usbPowered,
             pinVoltages,
-            dt,
+            dt: accumDt,
             pwmFreqHz: Number(p.pwmFreqHz ?? 500),
-            sketchCode: String(live.mcuSketch ?? p.mcuSketch ?? ''),
-            resetNonce: Number(live.mcuResetNonce ?? 0),
+            sketchCode,
+            resetNonce,
           });
           break;
         }
@@ -1854,9 +1981,16 @@ export class CircuitSimulator {
   /**
    * Avanza múltiples pasos y genera un SimulationFrame completo para la UI y scopes.
    */
-  runSteps(steps = this.config.stepsPerFrame, dt = this.config.dt): SimulationFrame {
+  runSteps(
+    steps = this.config.stepsPerFrame,
+    dt = this.config.dt,
+    maxBudgetMs = Infinity
+  ): SimulationFrame {
     const scopeSamples: Record<string, ScopeSample[]> = {};
     for (const id of this.trackedScopeIds) scopeSamples[id] = [];
+
+    const hasBudget = Number.isFinite(maxBudgetMs);
+    const tStart = hasBudget ? performance.now() : 0;
 
     for (let s = 0; s < steps; s++) {
       const ok = this.step(dt);
@@ -1870,6 +2004,10 @@ export class CircuitSimulator {
           const { v, i } = this.measureElement(el, this.lastSolution);
           scopeSamples[el.comp.id].push({ t: this.time, v, i });
         }
+      }
+
+      if (hasBudget && s >= 0 && performance.now() - tStart >= maxBudgetMs) {
+        break;
       }
     }
 
@@ -2191,10 +2329,11 @@ export class CircuitSimulator {
     const nodeVoltages: Record<number, number> = { 0: 0 };
     let maxAbsVoltage = 1.0;
 
-    if (this.mna) {
-      for (let i = 1; i <= this.mna.nodeCount; i++) {
-        const v = this.getNodeV(this.lastSolution, i);
-        nodeVoltages[i] = v;
+    if (this.mna && this.netlist) {
+      for (let orig = 1; orig <= this.netlist.nodeCount; orig++) {
+        const compact = this.nodeRemap[orig] ?? 0;
+        const v = compact > 0 ? this.getNodeV(this.lastSolution, compact) : 0;
+        nodeVoltages[orig] = v;
         if (Math.abs(v) > maxAbsVoltage) maxAbsVoltage = Math.abs(v);
       }
     }
@@ -2208,7 +2347,7 @@ export class CircuitSimulator {
     let maxAbsPower = 0.01;
 
     for (const el of this.elements) {
-      const pVs = el.nodes.map((nid) => nodeVoltages[nid] ?? 0);
+      const pVs = el.nodes.map((nid) => (nid > 0 ? this.getNodeV(this.lastSolution, nid) : 0));
       pinVoltages[el.comp.id] = pVs;
 
       const { v, i, p } = this.measureElement(el, this.lastSolution);
@@ -2371,7 +2510,7 @@ export class CircuitSimulator {
         }
         visualStates[el.comp.id] = vsObj;
       } else if (type === 'plc_modular' && el.state.plc) {
-        const layout = getPlcLayout(el.comp.params, el.def.fixedParams);
+        const layout = el.plcLayout ?? getPlcLayout(el.comp.params, el.def.fixedParams);
         const live = el.comp.liveState ?? {};
         const execMode = String(
           live.execMode ?? el.comp.params.execMode ?? 'web_ladder'
@@ -2383,7 +2522,7 @@ export class CircuitSimulator {
           Boolean(live.bridgeConnected ?? false)
         );
       } else if (type === 'mcu_board' && el.state.mcu) {
-        const spec = getMcuBoardSpec(el.def.id);
+        const spec = el.mcuSpec ?? getMcuBoardSpec(el.def.id);
         if (spec) {
           visualStates[el.comp.id] = buildMcuVisualSnapshot(el.state.mcu, spec);
         }
@@ -2438,7 +2577,9 @@ export class CircuitSimulator {
     const wireCurrents: Record<string, number> = {};
     let wireSegmentCurrents: Record<string, number[]> = {};
     if (this.netlist && this.sheet && this.getDef) {
-      wireSegmentCurrents = computeWireSegmentCurrents(this.sheet, this.getDef, pinInjections);
+      wireSegmentCurrents = this.compiledWireFlow
+        ? this.compiledWireFlow.solve(pinInjections)
+        : {};
       for (const [wireId, nid] of Object.entries(this.netlist.wireNodes)) {
         wireVoltages[wireId] = nodeVoltages[nid] ?? 0;
         const segs = wireSegmentCurrents[wireId] ?? [];
@@ -2935,7 +3076,7 @@ export class CircuitSimulator {
       case 'plc_modular': {
         if (n.length >= 2 && el.state.plc) {
           const plc = el.state.plc;
-          const layout = getPlcLayout(prm, el.def.fixedParams);
+          const layout = el.plcLayout ?? getPlcLayout(prm, el.def.fixedParams);
           const addBranch = (a: number, b: number, iFromAToB: number) => {
             if (a < out.length && b < out.length) {
               out[a] -= iFromAToB;
@@ -2948,7 +3089,7 @@ export class CircuitSimulator {
           const rShunt = Math.max(10, Number(prm.rShunt ?? 250));
           for (let idx = 0; idx < layout.inputs.length; idx++) {
             const pIdx = 2 + idx;
-            if (pIdx >= v.length) continue;
+            if (pIdx >= v.length || n[pIdx] <= 0) continue;
             const ch = layout.inputs[idx];
             const rIn = ch.kind === 'ai_4_20ma' ? rShunt : ch.kind === 'ai_0_10v' ? 1e5 : 4700;
             addBranch(pIdx, 1, (v[pIdx] - v[1]) / rIn);
@@ -2958,7 +3099,7 @@ export class CircuitSimulator {
           const outBase = 2 + layout.inputs.length;
           for (let idx = 0; idx < layout.outputs.length; idx++) {
             const pIdx = outBase + idx;
-            if (pIdx >= v.length) continue;
+            if (pIdx >= v.length || n[pIdx] <= 0) continue;
             const ch = layout.outputs[idx];
             const addr = normalizePlcAddress(ch.address);
             if (ch.kind === 'do_24v') {
@@ -2997,7 +3138,7 @@ export class CircuitSimulator {
       }
       case 'mcu_board': {
         if (n.length >= 2 && el.state.mcu) {
-          const spec = getMcuBoardSpec(el.def.id);
+          const spec = el.mcuSpec ?? getMcuBoardSpec(el.def.id);
           if (spec) {
             const mcu = el.state.mcu;
             const live = el.comp.liveState ?? {};
@@ -3020,7 +3161,7 @@ export class CircuitSimulator {
             const phase = (((this.time * pwmFreq) % 1) + 1) % 1;
 
             for (let idx = 2; idx < spec.pins.length; idx++) {
-              if (idx >= v.length) continue;
+              if (idx >= v.length || n[idx] <= 0) continue;
               const pinCfg = spec.pins[idx];
               const mode = mcu.pinModes[pinCfg.id] ?? 'INPUT';
               const vPin = v[idx] - v[1];

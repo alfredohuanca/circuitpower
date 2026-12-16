@@ -6,7 +6,7 @@
  *   del proyecto y botones de rotación/espejado previo a la colocación.
  */
 
-import React, { useEffect, useRef } from 'react';
+import React, { useCallback, useEffect, useRef } from 'react';
 import {
   FlipHorizontal2,
   FlipVertical2,
@@ -68,7 +68,6 @@ export const LeftDock: React.FC = () => {
   const removeDeviceFromPalette = useAppStore((s) => s.removeDeviceFromPalette);
   const viewport = useAppStore((s) => s.viewport);
   const setViewport = useAppStore((s) => s.setViewport);
-  const frame = useAppStore((s) => s.frame);
   const colorMode = useAppStore((s) => s.colorMode);
   const toggleLeftPanel = useAppStore((s) => s.toggleLeftPanel);
 
@@ -129,7 +128,7 @@ export const LeftDock: React.FC = () => {
     }
   };
 
-  useEffect(() => {
+  const drawOverview = useCallback(() => {
     const canvas = overviewRef.current;
     if (!canvas) return;
     const dpr = Math.max(1, window.devicePixelRatio || 1);
@@ -184,12 +183,13 @@ export const LeftDock: React.FC = () => {
       return;
     }
 
-    // Miniatura de la hoja completa
+    // Miniatura de la hoja completa (lee el último frame sin suscribir LeftDock a 33 fps)
     const miniZoom = 0.2;
+    const latestFrame = useAppStore.getState().frame;
     renderSchematicCanvas(ctx, w, h, {
       project,
       sheet,
-      frame,
+      frame: latestFrame,
       colorMode,
       selectedIds: [],
       hoveredScopeCompId: null,
@@ -210,7 +210,6 @@ export const LeftDock: React.FC = () => {
   }, [
     project,
     sheet,
-    frame,
     colorMode,
     viewport,
     showDevicePreview,
@@ -219,6 +218,19 @@ export const LeftDock: React.FC = () => {
     placementMirrorX,
     placementMirrorY,
   ]);
+
+  useEffect(() => {
+    drawOverview();
+  }, [drawOverview]);
+
+  // Refresco de baja frecuencia (~4 fps) de colores en la miniatura solo cuando corre la simulación
+  useEffect(() => {
+    if (showDevicePreview) return;
+    const id = window.setInterval(() => {
+      if (useAppStore.getState().running) drawOverview();
+    }, 250);
+    return () => window.clearInterval(id);
+  }, [showDevicePreview, drawOverview]);
 
   const handleOverviewPan = (e: React.MouseEvent<HTMLCanvasElement>) => {
     if (showDevicePreview) return;
