@@ -9,6 +9,7 @@ import type { ComponentDefinition } from '../core/types';
 import { useAppStore } from '../editor/store';
 import { datasheetToMarkdown, getDatasheetForDefinition } from '../library/datasheets';
 import { buildDefaultParams, getDefinitionById } from '../library/registry';
+import { getMcuBoardSpec } from '../mcu/boards';
 import { drawComponentSymbol } from '../symbols/drawSymbol';
 
 function DatasheetSymbolPreview({ def }: { def: ComponentDefinition }) {
@@ -37,15 +38,22 @@ function DatasheetSymbolPreview({ def }: { def: ComponentDefinition }) {
     ctx.save();
     ctx.translate(w / 2, h / 2);
     const scale =
-      def.symbolId === 'plc_modular'
-        ? 7.2
-        : def.symbolId === 'industrial_controller'
-          ? 10
-          : def.symbolId === 'rocker_switch'
-            ? 14
-            : def.pins.length > 6
+      def.symbolId === 'mcu_board'
+        ? (() => {
+            const spec = getMcuBoardSpec(def.id);
+            return spec
+              ? Math.min(15, Math.floor(w / (spec.boxHalfW * 2.9)), Math.floor(h / (spec.boxHalfH * 2.5)))
+              : 7.5;
+          })()
+        : def.symbolId === 'plc_modular'
+          ? 7.2
+          : def.symbolId === 'industrial_controller'
+            ? 10
+            : def.symbolId === 'rocker_switch'
               ? 14
-              : 21;
+              : def.pins.length > 6
+                ? 14
+                : 21;
     drawComponentSymbol(ctx, def, {
       standard,
       strokeColor: theme === 'dark' ? '#38bdf8' : '#0f172a',

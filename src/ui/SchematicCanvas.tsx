@@ -4,6 +4,7 @@
 
 import React, { useCallback, useEffect, useRef } from 'react';
 import { getControllerLayout } from '../core/controllerLayout';
+import { getMcuBoardSpec } from '../mcu/boards';
 import { getPlcLayout } from '../plc/layout';
 import {
   distanceToSegment,
@@ -228,6 +229,13 @@ export const SchematicCanvas: React.FC<Props> = ({ simCtrl, canvasRef }) => {
           if (Math.abs(pt.x - c.x) <= 5.3 && Math.abs(pt.y - c.y) <= layout.boxHalfH + 0.2) return c;
           continue;
         }
+        if (def?.symbolId === 'mcu_board') {
+          const spec = getMcuBoardSpec(def.id);
+          const halfW = spec ? spec.boxHalfW : 4;
+          const halfH = spec ? spec.boxHalfH : 6;
+          if (Math.abs(pt.x - c.x) <= halfW + 0.3 && Math.abs(pt.y - c.y) <= halfH + 0.2) return c;
+          continue;
+        }
         const radius =
           def &&
           (def.pins.length > 6 ||
@@ -282,6 +290,16 @@ export const SchematicCanvas: React.FC<Props> = ({ simCtrl, canvasRef }) => {
       }
 
       const st = useAppStore.getState();
+      if (
+        st.pickDialogOpen ||
+        st.propertiesCompId ||
+        st.plcIdeCompId ||
+        st.mcuIdeCompId ||
+        st.datasheetDefId
+      ) {
+        return;
+      }
+
       if (e.ctrlKey || e.metaKey) {
         const k = e.key.toLowerCase();
         if (k === 'z') {
@@ -302,6 +320,21 @@ export const SchematicCanvas: React.FC<Props> = ({ simCtrl, canvasRef }) => {
         } else if (k === 'a') {
           e.preventDefault();
           st.selectAll();
+        } else if (e.key === '+' || e.key === '=' || e.key === '-') {
+          e.preventDefault();
+          const canvas = canvasRef.current;
+          const rect = canvas?.getBoundingClientRect();
+          const cx = rect ? rect.width / 2 : 300;
+          const cy = rect ? rect.height / 2 : 200;
+          const vp = st.viewport;
+          const factor = e.key === '-' ? 0.89 : 1.12;
+          const nextZoom = Math.max(0.25, Math.min(4.0, vp.zoom * factor));
+          const ratio = nextZoom / vp.zoom;
+          st.setViewport({
+            zoom: nextZoom,
+            offsetX: cx - (cx - vp.offsetX) * ratio,
+            offsetY: cy - (cy - vp.offsetY) * ratio,
+          });
         }
         return;
       }
@@ -843,21 +876,42 @@ export const SchematicCanvas: React.FC<Props> = ({ simCtrl, canvasRef }) => {
     }
   };
 
-  const handleWheel = (e: React.WheelEvent<HTMLCanvasElement>) => {
-    e.preventDefault();
-    const rect = canvasRef.current?.getBoundingClientRect();
-    if (!rect) return;
-    const mx = e.clientX - rect.left;
-    const my = e.clientY - rect.top;
-    const factor = e.deltaY < 0 ? 1.12 : 0.89;
-    const nextZoom = Math.max(0.3, Math.min(3.5, viewport.zoom * factor));
-    const ratio = nextZoom / viewport.zoom;
-    setViewport({
-      zoom: nextZoom,
-      offsetX: mx - (mx - viewport.offsetX) * ratio,
-      offsetY: my - (my - viewport.offsetY) * ratio,
-    });
-  };
+  // Listener nativo no pasivo para hacer zoom exclusivo al lienzo del circuito
+  // (incluye rueda del mouse y pinch/Ctrl+rueda en trackpad sin escalar toda la página)
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+      const rect = canvas.getBoundingClientRect();
+      const mx = e.clientX - rect.left;
+      const my = e.clientY - rect.top;
+      const dy =
+        e.deltaMode === 1
+          ? e.deltaY * 16
+          : e.deltaMode === 2
+            ? e.deltaY * 400
+            : e.deltaY;
+      if (dy === 0) return;
+
+      const state = useAppStore.getState();
+      const vp = state.viewport;
+      const sensitivity = e.ctrlKey ? 0.008 : 0.0012;
+      const factor = Math.max(0.75, Math.min(1.35, Math.exp(-dy * sensitivity)));
+      const nextZoom = Math.max(0.25, Math.min(4.0, vp.zoom * factor));
+      const ratio = nextZoom / vp.zoom;
+      state.setViewport({
+        zoom: nextZoom,
+        offsetX: mx - (mx - vp.offsetX) * ratio,
+        offsetY: my - (my - vp.offsetY) * ratio,
+      });
+    };
+    canvas.addEventListener('wheel', onWheel, { passive: false });
+    return () => {
+      canvas.removeEventListener('wheel', onWheel);
+    };
+  }, [canvasRef]);
 
   return (
     <div className="canvas-stage">
@@ -870,7 +924,6 @@ export const SchematicCanvas: React.FC<Props> = ({ simCtrl, canvasRef }) => {
           onMouseUp={handleMouseUp}
           onDoubleClick={handleDoubleClick}
           onContextMenu={handleContextMenu}
-          onWheel={handleWheel}
         />
       </div>
 
@@ -902,17 +955,31 @@ export const SchematicCanvas: React.FC<Props> = ({ simCtrl, canvasRef }) => {
               {(() => {
                 const target = sheet.components.find((c) => c.id === contextMenu.targetCompId);
                 const tDef = target ? getDefinitionById(target.definitionId) : undefined;
-                if (tDef?.modelType !== 'plc_modular') return null;
-                return (
-                  <button
-                    onClick={() => {
-                      useAppStore.getState().setPlcIdeCompId(target!.id);
-                      setContextMenu(null);
-                    }}
-                  >
-                    💻 Programar PLC / Online...
-                  </button>
-                );
+                if (tDef?.modelType === 'plc_modular') {
+                  return (
+                    <button
+                      onClick={() => {
+                        useAppStore.getState().setPlcIdeCompId(target!.id);
+                        setContextMenu(null);
+                      }}
+                    >
+                      💻 Programar PLC / Online...
+                    </button>
+                  );
+                }
+                if (tDef?.modelType === 'mcu_board') {
+                  return (
+                    <button
+                      onClick={() => {
+                        useAppStore.getState().setMcuIdeCompId(target!.id);
+                        setContextMenu(null);
+                      }}
+                    >
+                      💻 Programar MCU (IDE / Monitor Serie)...
+                    </button>
+                  );
+                }
+                return null;
               })()}
               <button
                 onClick={() => {

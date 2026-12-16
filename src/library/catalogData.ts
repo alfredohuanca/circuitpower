@@ -4,6 +4,7 @@
  */
 
 import type { ComponentDefinition } from '../core/types';
+import { buildMcuPinDefs, MCU_BOARDS } from '../mcu/boards';
 import {
   PARAMS_BJT,
   PARAMS_CAPACITOR,
@@ -12,6 +13,7 @@ import {
   PARAMS_IGBT,
   PARAMS_INDUCTOR,
   PARAMS_INDUSTRIAL_CTRL,
+  PARAMS_MCU_BOARD,
   PARAMS_MOSFET,
   PARAMS_PLC_MODULAR,
   PARAMS_PROX_3W,
@@ -2396,12 +2398,7 @@ function makeFutureStagePlaceholders(): ComponentDefinition[] {
     ['vfd_altivar', 'Altivar-ATV320', 'Variadores de Frecuencia (VFD)', 'Schneider', 2, 'Variador de velocidad para motores síncronos/asíncronos (Etapa 2)'],
     ['motor_ac_3ph', 'MOTOR-IND-3PH', 'Motores AC (Etapa 2)', 'ABB', 2, 'Motor de inducción trifásico jaula de ardilla (Etapa 2)'],
     ['motor_pmsm', 'MOTOR-PMSM', 'Motores AC (Etapa 2)', 'Siemens', 2, 'Motor síncrono de imanes permanentes (Etapa 2)'],
-    // Etapa 3: Microcontroladores, PLC, Sensores industriales
-    ['mcu_8051', 'AT89C51 (8051)', 'Microcontroladores (Etapa 3)', 'Microchip/Atmel', 3, 'Microcontrolador 8051 con emulación HEX (Etapa 3)'],
-    ['mcu_atmega328', 'ATmega328P / Arduino', 'Microcontroladores (Etapa 3)', 'Microchip', 3, 'Microcontrolador AVR 8 bits con GPIO/ADC/PWM (Etapa 3)'],
-    ['mcu_pic16f877', 'PIC16F877A', 'Microcontroladores (Etapa 3)', 'Microchip', 3, 'Microcontrolador PIC 8 bits clásico (Etapa 3)'],
-    ['mcu_stm32f103', 'STM32F103C8', 'Microcontroladores (Etapa 3)', 'STMicro', 3, 'Microcontrolador ARM Cortex-M3 72 MHz (Etapa 3)'],
-    ['mcu_esp32', 'ESP32-WROOM', 'Microcontroladores (Etapa 3)', 'Espressif', 3, 'Microcontrolador dual-core WiFi/BLE (Etapa 3)'],
+    // Etapa 3: PLC y sensores pendientes
     ['plc_logo', 'PLC-LOGO8', 'PLC y Módulos E/S (Etapa 3)', 'Siemens', 3, 'Relé programable compacto 8E/4S (Etapa 3)'],
     ['plc_micrologix', 'PLC-MicroLogix', 'PLC y Módulos E/S (Etapa 3)', 'Allen-Bradley', 3, 'Controlador lógico programable (Etapa 3)'],
     ['plc_io_di16', 'PLC-MOD-DI16', 'PLC y Módulos E/S (Etapa 3)', 'Siemens', 3, 'Módulo 16 entradas digitales 24V DC (Etapa 3)'],
@@ -3797,6 +3794,33 @@ function makePlcModularControllers(): ComponentDefinition[] {
   }));
 }
 
+function makeMicrocontrollerBoards(): ComponentDefinition[] {
+  return MCU_BOARDS.map((b) => ({
+    id: b.id,
+    name: b.name,
+    category: 'Microcontroladores y Placas Dev',
+    subcategory: b.subcategory,
+    manufacturer: b.manufacturer,
+    library: 'MCU_BOARDS',
+    description: b.description,
+    aliases: b.aliases,
+    refPrefix: 'U',
+    iec81346Prefix: 'K',
+    symbolId: 'mcu_board',
+    packageName: b.pkg,
+    pins: buildMcuPinDefs(b),
+    params: PARAMS_MCU_BOARD(b.vLogic, 500),
+    fixedParams: {
+      mcuFamily: b.family,
+      vLogic: b.vLogic,
+      adcBits: b.adcBits,
+      chip: b.chip,
+      clock: b.clockLabel,
+    },
+    modelType: 'mcu_board',
+  }));
+}
+
 export const BUILTIN_COMPONENTS: ComponentDefinition[] = [
   ...makeResistors(),
   ...makeCapacitorsAndInductors(),
@@ -3809,6 +3833,7 @@ export const BUILTIN_COMPONENTS: ComponentDefinition[] = [
   ...makeIndustrialSensorsAndActuators(),
   ...makeIndustrialControllers(),
   ...makePlcModularControllers(),
+  ...makeMicrocontrollerBoards(),
   ...makeFutureStagePlaceholders(),
   ...makeExtendedCommercialParts(),
 ];

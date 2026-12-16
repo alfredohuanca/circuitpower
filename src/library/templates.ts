@@ -643,3 +643,9 @@ export const PARAMS_PLC_MODULAR = (opts: PlcModularDefaults = {}): ParamDef[] =>
   { key: 'bridgeRack', label: 'Rack S7', type: 'number', defaultValue: opts.rack ?? 0, min: 0, max: 7, advanced: true },
   { key: 'bridgeSlot', label: 'Slot CPU S7', type: 'number', defaultValue: opts.slot ?? 2, min: 0, max: 31, advanced: true },
 ];
+
+export const PARAMS_MCU_BOARD = (vLogic = 5.0, pwmFreqHz = 500): ParamDef[] => [
+  { key: 'usbPowered', label: 'Alimentación USB interna', type: 'boolean', defaultValue: true },
+  { key: 'pwmFreqHz', label: 'Frecuencia PWM hardware', type: 'number', defaultValue: pwmFreqHz, unit: 'Hz', min: 50, max: 20000 },
+  { key: 'vLogicInfo', label: 'Nivel lógico nominal', type: 'string', defaultValue: `${vLogic} V`, advanced: true },
+];

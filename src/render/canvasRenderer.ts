@@ -6,6 +6,7 @@
  */
 
 import { getControllerLayout } from '../core/controllerLayout';
+import { getMcuBoardSpec } from '../mcu/boards';
 import { getPlcLayout } from '../plc/layout';
 import { computeWireJumps, getComponentPinPositions } from '../core/geometry';
 import { extractNetlist } from '../core/netlist';
@@ -360,6 +361,11 @@ export function renderSchematicCanvas(
         const plcLayout = getPlcLayout(comp.params, def.fixedParams);
         labelX = -3.0 * u;
         labelY = -(plcLayout.boxHalfH + 0.3) * u;
+      } else if (def.symbolId === 'mcu_board') {
+        const spec = getMcuBoardSpec(def.id);
+        const halfH = spec ? spec.boxHalfH : 5;
+        labelX = -(spec ? spec.boxHalfW - 0.8 : 2.8) * u;
+        labelY = -(halfH + 0.3) * u;
       } else if (isVertCircle) {
         // Componentes verticales con bornes arriba/abajo: etiqueta al costado izquierdo
         ctx.textAlign = 'right';

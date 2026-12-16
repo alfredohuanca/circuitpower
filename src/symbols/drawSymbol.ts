@@ -6,6 +6,7 @@
  */
 
 import { getControllerLayout } from '../core/controllerLayout';
+import { getMcuBoardSpec } from '../mcu/boards';
 import { getPlcLayout, normalizePlcAddress } from '../plc/layout';
 import { formatCurrent, formatFreq, formatPower, formatSI, formatVoltage } from '../core/si';
 import type { ComponentDefinition, SymbolStandard } from '../core/types';
@@ -1852,6 +1853,141 @@ export function drawComponentSymbol(
         ctx.fillText(`${layout.inputs.length} IN / ${layout.outputs.length} OUT`, 0, 0.45 * u, 3.6 * u);
         ctx.fillText(String(def.fixedParams?.aiRange ?? '0..27648'), 0, 1.15 * u, 3.6 * u);
       }
+      break;
+    }
+
+    case 'mcu_board': {
+      // Placa de desarrollo o microcontrolador programable (Arduino / ESP32 / STM32 / RP2040 / AVR / PIC / 8051)
+      const spec = getMcuBoardSpec(def.id);
+      const halfW = spec ? spec.boxHalfW : 4;
+      const halfH = spec ? spec.boxHalfH : 6;
+      const family = spec?.family ?? 'arduino';
+
+      const familyAccent: Record<string, string> = {
+        arduino: '#06b6d4',
+        esp: '#f97316',
+        stm32: '#3b82f6',
+        rp2040: '#22c55e',
+        avr: '#eab308',
+        pic: '#ef4444',
+        mcs51: '#a855f7',
+      };
+      const accent = familyAccent[family] ?? '#38bdf8';
+
+      // Cuerpo principal con borde de acento por familia
+      ctx.save();
+      ctx.fillStyle =
+        family === 'esp'
+          ? 'rgba(30, 41, 59, 0.35)'
+          : family === 'arduino'
+            ? 'rgba(6, 182, 212, 0.08)'
+            : family === 'stm32'
+              ? 'rgba(59, 130, 246, 0.08)'
+              : family === 'rp2040'
+                ? 'rgba(34, 197, 94, 0.08)'
+                : 'rgba(148, 163, 184, 0.06)';
+      ctx.fillRect(-halfW * u, -halfH * u, halfW * 2 * u, halfH * 2 * u);
+      ctx.restore();
+
+      ctx.strokeRect(-halfW * u, -halfH * u, halfW * 2 * u, halfH * 2 * u);
+      ctx.strokeStyle = accent;
+      ctx.strokeRect((-halfW + 0.12) * u, (-halfH + 0.12) * u, (halfW * 2 - 0.24) * u, 1.38 * u);
+      ctx.strokeStyle = stroke;
+
+      // Escudo metálico WiFi para ESP o muesca DIP para AVR/PIC/8051
+      if (family === 'esp') {
+        ctx.strokeRect(-1.1 * u, (-halfH + 1.75) * u, 2.2 * u, 1.45 * u);
+        ctx.fillStyle = '#94a3b8';
+        ctx.font = `600 ${Math.round(u * 0.24)}px ${MONO_FONT}`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('RF WiFi', 0, (-halfH + 2.45) * u);
+      } else if (family === 'avr' || family === 'pic' || family === 'mcs51') {
+        ctx.beginPath();
+        ctx.arc(0, -halfH * u, 0.45 * u, 0, Math.PI);
+        ctx.stroke();
+      }
+
+      const hasLive = opts.visualState !== undefined;
+      const powered = Boolean(opts.visualState?.powered ?? false);
+      const ledOn = Boolean(opts.visualState?.ledOn ?? false);
+      const compileError = String(opts.visualState?.compileError ?? '');
+      let pinSummary: Record<
+        string,
+        { mode: string; out: boolean; pwm: number; dac: number; v: number; adc: number; dig: boolean }
+      > = {};
+      if (typeof opts.visualState?.pinSummaryJson === 'string') {
+        try {
+          pinSummary = JSON.parse(opts.visualState.pinSummaryJson);
+        } catch {
+          pinSummary = {};
+        }
+      }
+
+      // Título y specs en cabecera
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = accent;
+      ctx.font = `700 ${Math.round(u * 0.44)}px ${UI_FONT}`;
+      ctx.fillText(spec?.shortTitle ?? def.name, 0, (-halfH + 0.58) * u, (halfW * 2 - 0.8) * u);
+
+      ctx.fillStyle = '#94a3b8';
+      ctx.font = `600 ${Math.round(u * 0.27)}px ${MONO_FONT}`;
+      ctx.fillText(
+        spec ? `${spec.chip.split(' ')[0]} · ${spec.vLogic}V · ${spec.clockLabel}` : '',
+        0,
+        (-halfH + 1.12) * u,
+        (halfW * 2 - 0.6) * u
+      );
+
+      // LEDs PWR y LED_BUILTIN
+      const ledRowY = family === 'esp' ? -halfH + 3.5 : -halfH + 1.88;
+      circle(-1.05, ledRowY, 0.14, true, hasLive ? (powered ? '#22c55e' : '#ef4444') : '#64748b');
+      circle(1.05, ledRowY, 0.14, true, hasLive && ledOn ? '#facc15' : '#334155');
+      ctx.fillStyle = '#94a3b8';
+      ctx.font = `600 ${Math.round(u * 0.22)}px ${UI_FONT}`;
+      ctx.fillText('PWR', -1.05 * u, (ledRowY + 0.34) * u);
+      ctx.fillText('L', 1.05 * u, (ledRowY + 0.34) * u);
+
+      if (hasLive && compileError) {
+        ctx.fillStyle = '#ef4444';
+        ctx.font = `700 ${Math.round(u * 0.28)}px ${MONO_FONT}`;
+        ctx.fillText('ERR C++', 0, (ledRowY + 0.82) * u);
+      }
+
+      // Dibujo de pines laterales
+      const pins = spec?.pins ?? [];
+      ctx.font = `600 ${Math.round(u * 0.3)}px ${MONO_FONT}`;
+      pins.forEach((p, idx) => {
+        const isLeft = p.side === 'left';
+        const xEdge = isLeft ? -halfW : halfW;
+        const xTip = isLeft ? -(halfW + 1) : halfW + 1;
+        line(xEdge, p.y, xTip, p.y, pCol(idx));
+
+        const info = pinSummary[p.id];
+        let dotCol = '#334155';
+        if (p.caps.includes('power')) dotCol = hasLive && powered ? '#ef4444' : '#64748b';
+        else if (p.caps.includes('ground')) dotCol = '#475569';
+        else if (hasLive && powered && info) {
+          if (info.mode === 'OUTPUT') dotCol = info.out ? '#22c55e' : '#1e293b';
+          else if (info.mode === 'PWM' || info.mode === 'DAC') dotCol = '#38bdf8';
+          else dotCol = info.dig ? '#22c55e' : '#334155';
+        }
+        circle(xEdge + (isLeft ? 0.26 : -0.26), p.y, 0.11, true, dotCol);
+
+        ctx.textAlign = isLeft ? 'left' : 'right';
+        ctx.fillStyle = p.caps.includes('power')
+          ? '#f87171'
+          : p.caps.includes('ground')
+            ? '#94a3b8'
+            : stroke;
+        ctx.fillText(
+          p.name,
+          (xEdge + (isLeft ? 0.46 : -0.46)) * u,
+          p.y * u,
+          (halfW - 0.55) * u
+        );
+      });
       break;
     }
 

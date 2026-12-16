@@ -10,6 +10,7 @@ import { useSimulationWorker } from './engine/useSimulationWorker';
 import { getDefinitionById } from './library/registry';
 import { plcBridgeManager } from './plc/bridgeClient';
 import { LeftDock } from './ui/LeftDock';
+import { McuIdeDialog } from './ui/McuIdeDialog';
 import { MenuBar } from './ui/MenuBar';
 import { ModeSelector } from './ui/ModeSelector';
 import { PickDevicesDialog } from './ui/PickDevicesDialog';
@@ -39,6 +40,29 @@ export const App: React.FC = () => {
   useEffect(() => {
     plcBridgeManager.setSimController(simCtrl);
   }, [simCtrl]);
+
+  // Evita que Chrome/navegador escale toda la página web con Ctrl+rueda o gesto pinch;
+  // mantiene intacto el scroll normal sin Ctrl en listas, paneles y modales.
+  useEffect(() => {
+    const onGlobalWheel = (e: WheelEvent) => {
+      if (e.ctrlKey || e.metaKey) {
+        e.preventDefault();
+      }
+    };
+    const onGesture = (e: Event) => {
+      e.preventDefault();
+    };
+    window.addEventListener('wheel', onGlobalWheel, { passive: false });
+    window.addEventListener('gesturestart', onGesture, { passive: false });
+    window.addEventListener('gesturechange', onGesture, { passive: false });
+    window.addEventListener('gestureend', onGesture, { passive: false });
+    return () => {
+      window.removeEventListener('wheel', onGlobalWheel);
+      window.removeEventListener('gesturestart', onGesture);
+      window.removeEventListener('gesturechange', onGesture);
+      window.removeEventListener('gestureend', onGesture);
+    };
+  }, []);
 
   // Empujar entradas eléctricas reales hacia cualquier PLC conectado al puente Online
   useEffect(() => {
@@ -140,6 +164,7 @@ export const App: React.FC = () => {
       {!presentationMode && <PickDevicesDialog />}
       {!presentationMode && <PropertiesDialog />}
       {!presentationMode && <PlcIdeDialog simCtrl={simCtrl} />}
+      {!presentationMode && <McuIdeDialog simCtrl={simCtrl} />}
       {!presentationMode && <DatasheetDialog />}
     </div>
   );

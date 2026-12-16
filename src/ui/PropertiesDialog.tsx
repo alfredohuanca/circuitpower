@@ -36,6 +36,7 @@ export const PropertiesDialog: React.FC = () => {
   const compId = useAppStore((s) => s.propertiesCompId);
   const setCompId = useAppStore((s) => s.setPropertiesCompId);
   const setPlcIdeCompId = useAppStore((s) => s.setPlcIdeCompId);
+  const setMcuIdeCompId = useAppStore((s) => s.setMcuIdeCompId);
   const sheet = useAppStore((s) => s.getActiveSheet());
   const updateParams = useAppStore((s) => s.updateComponentParams);
   const setDatasheetDefId = useAppStore((s) => s.setDatasheetDefId);
@@ -44,6 +45,7 @@ export const PropertiesDialog: React.FC = () => {
   const def = comp ? getDefinitionById(comp.definitionId) : undefined;
   const isController = def?.modelType === 'industrial_controller';
   const isPlc = def?.modelType === 'plc_modular';
+  const isMcu = def?.modelType === 'mcu_board';
 
   const [refDes, setRefDes] = useState('');
   const [draftValues, setDraftValues] = useState<Record<string, string | boolean>>({});
@@ -645,6 +647,19 @@ export const PropertiesDialog: React.FC = () => {
               }}
             >
               <Cpu size={13} /> Programar PLC / Online
+            </button>
+          )}
+          {isMcu && (
+            <button
+              type="button"
+              className="secondary-btn"
+              onClick={() => {
+                const targetId = comp.id;
+                setCompId(null);
+                setMcuIdeCompId(targetId);
+              }}
+            >
+              <Cpu size={13} /> Programar MCU (IDE / Serie)
             </button>
           )}
           <button type="button" className="secondary-btn" onClick={() => setCompId(null)}>

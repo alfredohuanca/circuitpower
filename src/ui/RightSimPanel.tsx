@@ -86,7 +86,11 @@ export const RightSimPanel: React.FC<Props> = ({ simCtrl }) => {
   const plcModules = sheet.components.filter(
     (c) => getDefinitionById(c.definitionId)?.modelType === 'plc_modular'
   );
+  const mcuBoards = sheet.components.filter(
+    (c) => getDefinitionById(c.definitionId)?.modelType === 'mcu_board'
+  );
   const setPlcIdeCompId = useAppStore((s) => s.setPlcIdeCompId);
+  const setMcuIdeCompId = useAppStore((s) => s.setMcuIdeCompId);
 
   const handleRunTo = () => {
     const val = parseSI(runToInput);
@@ -263,7 +267,8 @@ export const RightSimPanel: React.FC<Props> = ({ simCtrl }) => {
           procSwitches.length > 0 ||
           rockerSwitches.length > 0 ||
           industrialCtrls.length > 0 ||
-          plcModules.length > 0) && (
+          plcModules.length > 0 ||
+          mcuBoards.length > 0) && (
           <div className="live-controls-box">
             <div className="sub-title">Ajustes en Vivo</div>
             {pots.map((pot) => {
@@ -752,6 +757,59 @@ export const RightSimPanel: React.FC<Props> = ({ simCtrl }) => {
                       onClick={() => setPlcIdeCompId(plc.id)}
                     >
                       IDE PLC / Online
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+            {mcuBoards.map((mcu) => {
+              const def = getDefinitionById(mcu.definitionId);
+              const vs = frame?.visualStates[mcu.id];
+              const powered = Boolean(vs?.powered ?? false);
+              const ledOn = Boolean(vs?.ledOn ?? false);
+              const loopCount = Number(vs?.loopCount ?? 0);
+              const compileErr = String(vs?.compileError ?? '');
+              let lastSerial = '';
+              if (typeof vs?.serialLogJson === 'string') {
+                try {
+                  const arr = JSON.parse(vs.serialLogJson) as string[];
+                  if (Array.isArray(arr) && arr.length > 0) lastSerial = arr[arr.length - 1];
+                } catch {
+                  lastSerial = '';
+                }
+              }
+              return (
+                <div className="slider-group sensor-live-card" key={mcu.id}>
+                  <div className="slider-label">
+                    <span>
+                      {mcu.refDes} ({def?.name})
+                    </span>
+                    <strong className={powered && !compileErr ? 'sensor-ma' : 'sensor-ma warn'}>
+                      {compileErr ? 'ERR C++' : powered ? `ON #${loopCount}` : 'OFF'}
+                    </strong>
+                  </div>
+                  <div className="ctrl-telemetry-grid">
+                    <span>LED: {ledOn ? 'ON' : 'OFF'}</span>
+                    <span>{lastSerial ? `TX: ${lastSerial.slice(0, 18)}` : 'Serie: —'}</span>
+                  </div>
+                  <div className="plc-live-card-btns">
+                    <button
+                      type="button"
+                      className="secondary-btn"
+                      onClick={() =>
+                        simCtrl.sendLiveState(mcu.id, {
+                          mcuResetNonce: Number(mcu.liveState?.mcuResetNonce ?? 0) + 1,
+                        })
+                      }
+                    >
+                      Reset
+                    </button>
+                    <button
+                      type="button"
+                      className="primary-btn"
+                      onClick={() => setMcuIdeCompId(mcu.id)}
+                    >
+                      IDE MCU / Serie
                     </button>
                   </div>
                 </div>

@@ -12,6 +12,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { BookOpen, Clock, Search, Star, X } from 'lucide-react';
 import type { ComponentDefinition } from '../core/types';
 import { useAppStore } from '../editor/store';
+import { getMcuBoardSpec } from '../mcu/boards';
 import {
   buildDefaultParams,
   getCategories,
@@ -48,15 +49,22 @@ function SymbolPreviewCanvas({ def }: { def: ComponentDefinition | null }) {
     ctx.save();
     ctx.translate(w / 2, h / 2);
     const scale =
-      def.symbolId === 'plc_modular'
-        ? 8.2
-        : def.symbolId === 'industrial_controller'
-          ? 12
-          : def.symbolId === 'rocker_switch'
-            ? 16
-            : def.pins.length > 6
-              ? 15
-              : 24;
+      def.symbolId === 'mcu_board'
+        ? (() => {
+            const spec = getMcuBoardSpec(def.id);
+            return spec
+              ? Math.min(18, Math.floor(w / (spec.boxHalfW * 2.8)), Math.floor(h / (spec.boxHalfH * 2.4)))
+              : 9;
+          })()
+        : def.symbolId === 'plc_modular'
+          ? 8.2
+          : def.symbolId === 'industrial_controller'
+            ? 12
+            : def.symbolId === 'rocker_switch'
+              ? 16
+              : def.pins.length > 6
+                ? 15
+                : 24;
     drawComponentSymbol(ctx, def, {
       standard,
       strokeColor: theme === 'dark' ? '#38bdf8' : '#0f172a',
@@ -74,6 +82,123 @@ function SymbolPreviewCanvas({ def }: { def: ComponentDefinition | null }) {
     />
   );
 }
+
+function ensureVisibleInContainer(
+  wrap: HTMLElement,
+  el: HTMLElement,
+  topInset = 0
+): void {
+  const wrapRect = wrap.getBoundingClientRect();
+  const elRect = el.getBoundingClientRect();
+  const minTop = wrapRect.top + topInset;
+  if (elRect.top < minTop) {
+    wrap.scrollTop = Math.max(0, wrap.scrollTop - (minTop - elRect.top));
+  } else if (elRect.bottom > wrapRect.bottom) {
+    wrap.scrollTop += elRect.bottom - wrapRect.bottom;
+  }
+}
+
+interface CascadeListOption {
+  value: string;
+  label: string;
+}
+
+interface CascadeListBoxProps {
+  ariaLabel: string;
+  options: CascadeListOption[];
+  value: string;
+  onChange: (nextVal: string) => void;
+  heightRows: number;
+}
+
+const CascadeListBox: React.FC<CascadeListBoxProps> = ({
+  ariaLabel,
+  options,
+  value,
+  onChange,
+  heightRows,
+}) => {
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const optRefs = useRef<Record<string, HTMLButtonElement | null>>({});
+  const navByKeyRef = useRef(false);
+
+  useEffect(() => {
+    if (!navByKeyRef.current) return;
+    navByKeyRef.current = false;
+    const wrap = containerRef.current;
+    const btn = optRefs.current[value];
+    if (!wrap || !btn) return;
+    ensureVisibleInContainer(wrap, btn, 2);
+  }, [value]);
+
+  const selectIndex = (idx: number, byKey: boolean) => {
+    if (options.length === 0) return;
+    const clamped = Math.max(0, Math.min(options.length - 1, idx));
+    navByKeyRef.current = byKey;
+    onChange(options[clamped].value);
+  };
+
+  return (
+    <div
+      ref={containerRef}
+      role="listbox"
+      aria-label={ariaLabel}
+      tabIndex={0}
+      className="cascade-listbox"
+      style={{ height: heightRows * 22 + 6 }}
+      onKeyDown={(e) => {
+        if (options.length === 0) return;
+        const curIdx = Math.max(
+          0,
+          options.findIndex((o) => o.value === value)
+        );
+        let nextIdx: number | null = null;
+        if (e.key === 'ArrowDown') nextIdx = Math.min(options.length - 1, curIdx + 1);
+        else if (e.key === 'ArrowUp') nextIdx = Math.max(0, curIdx - 1);
+        else if (e.key === 'PageDown') nextIdx = Math.min(options.length - 1, curIdx + 4);
+        else if (e.key === 'PageUp') nextIdx = Math.max(0, curIdx - 4);
+        else if (e.key === 'Home') nextIdx = 0;
+        else if (e.key === 'End') nextIdx = options.length - 1;
+        if (nextIdx !== null) {
+          e.preventDefault();
+          e.stopPropagation();
+          selectIndex(nextIdx, true);
+        }
+      }}
+    >
+      {options.map((opt) => {
+        const selected = opt.value === value;
+        return (
+          <button
+            key={opt.value}
+            ref={(el) => {
+              optRefs.current[opt.value] = el;
+            }}
+            type="button"
+            role="option"
+            aria-selected={selected}
+            tabIndex={-1}
+            className={`cascade-option ${selected ? 'selected' : ''}`}
+            onMouseDown={(e) => {
+              if (e.button !== 0) return;
+              e.preventDefault();
+              navByKeyRef.current = false;
+              onChange(opt.value);
+              containerRef.current?.focus({ preventScroll: true });
+            }}
+            onClick={() => {
+              navByKeyRef.current = false;
+              onChange(opt.value);
+            }}
+            title={opt.label}
+          >
+            {opt.label}
+          </button>
+        );
+      })}
+    </div>
+  );
+};
 
 export const PickDevicesDialog: React.FC = () => {
   const open = useAppStore((s) => s.pickDialogOpen);
@@ -94,7 +219,9 @@ export const PickDevicesDialog: React.FC = () => {
   const [addedToast, setAddedToast] = useState<string | null>(null);
 
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const tableWrapRef = useRef<HTMLDivElement | null>(null);
   const rowRefs = useRef<Record<string, HTMLTableRowElement | null>>({});
+  const navSourceRef = useRef<'keyboard' | 'mouse'>('mouse');
 
   useEffect(() => {
     if (open) {
@@ -137,7 +264,16 @@ export const PickDevicesDialog: React.FC = () => {
 
   useEffect(() => {
     if (!open || !activeDef) return;
-    rowRefs.current[activeDef.id]?.scrollIntoView({ block: 'nearest' });
+    if (navSourceRef.current !== 'keyboard') return;
+    navSourceRef.current = 'mouse';
+
+    const wrap = tableWrapRef.current;
+    const row = rowRefs.current[activeDef.id];
+    if (!wrap || !row) return;
+
+    const theadHeight =
+      wrap.querySelector('thead')?.getBoundingClientRect().height ?? 26;
+    ensureVisibleInContainer(wrap, row, theadHeight);
   }, [activeDef, open]);
 
   if (!open) return null;
@@ -174,8 +310,10 @@ export const PickDevicesDialog: React.FC = () => {
             handleAdd(activeDef);
             return;
           }
-          const tag = (e.target as HTMLElement)?.tagName;
-          if (tag !== 'SELECT' && results.length > 0) {
+          const targetEl = e.target as HTMLElement | null;
+          const tag = targetEl?.tagName;
+          const inListbox = Boolean(targetEl?.closest('[role="listbox"]'));
+          if (tag !== 'SELECT' && !inListbox && results.length > 0) {
             const curIdx = activeDef ? results.findIndex((r) => r.id === activeDef.id) : 0;
             const safeCur = curIdx >= 0 ? curIdx : 0;
             let nextIdx: number | null = null;
@@ -187,6 +325,7 @@ export const PickDevicesDialog: React.FC = () => {
             else if (tag !== 'INPUT' && e.key === 'End') nextIdx = results.length - 1;
             if (nextIdx !== null) {
               e.preventDefault();
+              navSourceRef.current = 'keyboard';
               setSelectedId(results[nextIdx].id);
             }
           }
@@ -229,35 +368,55 @@ export const PickDevicesDialog: React.FC = () => {
 
             <div className="quick-tabs">
               <button
+                type="button"
                 className={filterMode === 'all' ? 'active' : ''}
-                onClick={() => setFilterMode('all')}
+                onClick={() => {
+                  navSourceRef.current = 'mouse';
+                  setFilterMode('all');
+                  setSelectedId(null);
+                }}
               >
                 Todos
               </button>
               <button
+                type="button"
                 className={filterMode === 'fav' ? 'active' : ''}
-                onClick={() => setFilterMode('fav')}
+                onClick={() => {
+                  navSourceRef.current = 'mouse';
+                  setFilterMode('fav');
+                  setSelectedId(null);
+                }}
               >
                 <Star size={12} /> Favoritos
               </button>
               <button
+                type="button"
                 className={filterMode === 'recent' ? 'active' : ''}
-                onClick={() => setFilterMode('recent')}
+                onClick={() => {
+                  navSourceRef.current = 'mouse';
+                  setFilterMode('recent');
+                  setSelectedId(null);
+                }}
               >
                 <Clock size={12} /> Recientes
               </button>
             </div>
 
             <label className="field-label">Categoría:</label>
-            <select
-              size={6}
-              className="cascade-list"
+            <CascadeListBox
+              ariaLabel="Categoría"
+              heightRows={6}
               value={category}
-              onChange={(e) => {
-                const nextCat = e.target.value;
+              options={[
+                { value: 'ALL', label: '(Todas las categorías)' },
+                ...categories.map((c) => ({ value: c, label: c })),
+              ]}
+              onChange={(nextCat) => {
+                navSourceRef.current = 'mouse';
                 setCategory(nextCat);
                 setSubcategory('ALL');
                 setManufacturer('ALL');
+                setSelectedId(null);
                 if (nextCat !== 'ALL' && query.trim().length > 0) {
                   const hits = searchDefinitions({
                     query,
@@ -272,47 +431,40 @@ export const PickDevicesDialog: React.FC = () => {
                   if (hits.length === 0) setQuery('');
                 }
               }}
-            >
-              <option value="ALL">(Todas las categorías)</option>
-              {categories.map((c) => (
-                <option key={c} value={c}>
-                  {c}
-                </option>
-              ))}
-            </select>
+            />
 
             <label className="field-label">Subcategoría:</label>
-            <select
-              size={5}
-              className="cascade-list"
+            <CascadeListBox
+              ariaLabel="Subcategoría"
+              heightRows={5}
               value={subcategory}
-              onChange={(e) => {
-                setSubcategory(e.target.value);
+              options={[
+                { value: 'ALL', label: '(Todas)' },
+                ...subcategories.map((sc) => ({ value: sc, label: sc })),
+              ]}
+              onChange={(nextSub) => {
+                navSourceRef.current = 'mouse';
+                setSubcategory(nextSub);
                 setManufacturer('ALL');
+                setSelectedId(null);
               }}
-            >
-              <option value="ALL">(Todas)</option>
-              {subcategories.map((sc) => (
-                <option key={sc} value={sc}>
-                  {sc}
-                </option>
-              ))}
-            </select>
+            />
 
             <label className="field-label">Fabricante / Familia:</label>
-            <select
-              size={4}
-              className="cascade-list"
+            <CascadeListBox
+              ariaLabel="Fabricante / Familia"
+              heightRows={4}
               value={manufacturer}
-              onChange={(e) => setManufacturer(e.target.value)}
-            >
-              <option value="ALL">(Todos)</option>
-              {manufacturers.map((m) => (
-                <option key={m} value={m}>
-                  {m}
-                </option>
-              ))}
-            </select>
+              options={[
+                { value: 'ALL', label: '(Todos)' },
+                ...manufacturers.map((m) => ({ value: m, label: m })),
+              ]}
+              onChange={(nextMan) => {
+                navSourceRef.current = 'mouse';
+                setManufacturer(nextMan);
+                setSelectedId(null);
+              }}
+            />
           </div>
 
           {/* Columna central: Tabla de resultados */}
@@ -323,7 +475,7 @@ export const PickDevicesDialog: React.FC = () => {
               </span>
               {addedToast && <span className="toast-badge">{addedToast}</span>}
             </div>
-            <div className="results-table-wrap" tabIndex={0}>
+            <div ref={tableWrapRef} className="results-table-wrap" tabIndex={0}>
               <table className="results-table">
                 <thead>
                   <tr>
@@ -331,6 +483,7 @@ export const PickDevicesDialog: React.FC = () => {
                     <th>Dispositivo</th>
                     <th>Biblioteca</th>
                     <th>Descripción</th>
+                    <th style={{ width: 32 }}></th>
                   </tr>
                 </thead>
                 <tbody>
@@ -346,11 +499,26 @@ export const PickDevicesDialog: React.FC = () => {
                           rowRefs.current[def.id] = el;
                         }}
                         className={`${isSel ? 'selected' : ''} ${isFuture ? 'disabled-row' : ''}`}
-                        onClick={() => setSelectedId(def.id)}
-                        onDoubleClick={() => handleAdd(def)}
+                        onMouseDown={(e) => {
+                          if (e.button !== 0) return;
+                          if ((e.target as HTMLElement).closest('button')) return;
+                          navSourceRef.current = 'mouse';
+                          setSelectedId(def.id);
+                          tableWrapRef.current?.focus({ preventScroll: true });
+                        }}
+                        onClick={(e) => {
+                          if ((e.target as HTMLElement).closest('button')) return;
+                          navSourceRef.current = 'mouse';
+                          setSelectedId(def.id);
+                        }}
+                        onDoubleClick={(e) => {
+                          if ((e.target as HTMLElement).closest('button')) return;
+                          handleAdd(def);
+                        }}
                       >
                         <td>
                           <button
+                            type="button"
                             className="star-btn"
                             onClick={(e) => {
                               e.stopPropagation();
@@ -369,6 +537,24 @@ export const PickDevicesDialog: React.FC = () => {
                         <td>
                           {def.description}
                           {isFuture && <span className="stage-badge">Etapa {def.stage}</span>}
+                        </td>
+                        <td className="row-add-cell">
+                          {!isFuture && (
+                            <button
+                              type="button"
+                              className="row-add-btn"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                navSourceRef.current = 'mouse';
+                                setSelectedId(def.id);
+                                handleAdd(def);
+                              }}
+                              title={`Añadir ${def.name} a DEVICES`}
+                              aria-label={`Añadir ${def.name} a DEVICES`}
+                            >
+                              +
+                            </button>
+                          )}
                         </td>
                       </tr>
                     );

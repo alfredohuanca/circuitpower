@@ -77,6 +77,7 @@ export interface AppState {
   pickDialogOpen: boolean;
   propertiesCompId: string | null;
   plcIdeCompId: string | null;
+  mcuIdeCompId: string | null;
   datasheetDefId: string | null;
   ercPanelOpen: boolean;
   contextMenu: ContextMenuState | null;
@@ -111,6 +112,7 @@ export interface AppState {
   setPickDialogOpen: (open: boolean) => void;
   setPropertiesCompId: (id: string | null) => void;
   setPlcIdeCompId: (id: string | null) => void;
+  setMcuIdeCompId: (id: string | null) => void;
   setDatasheetDefId: (id: string | null) => void;
   setErcPanelOpen: (open: boolean) => void;
   setContextMenu: (cm: ContextMenuState | null) => void;
@@ -214,6 +216,7 @@ export const useAppStore = create<AppState>((set, get) => {
     pickDialogOpen: false,
     propertiesCompId: null,
     plcIdeCompId: null,
+    mcuIdeCompId: null,
     datasheetDefId: null,
     ercPanelOpen: false,
     contextMenu: null,
@@ -287,6 +290,7 @@ export const useAppStore = create<AppState>((set, get) => {
     setPickDialogOpen: (open) => set({ pickDialogOpen: open }),
     setPropertiesCompId: (id) => set({ propertiesCompId: id }),
     setPlcIdeCompId: (id) => set({ plcIdeCompId: id }),
+    setMcuIdeCompId: (id) => set({ mcuIdeCompId: id }),
     setDatasheetDefId: (id) => set({ datasheetDefId: id }),
     setErcPanelOpen: (open) => set({ ercPanelOpen: open }),
     setContextMenu: (cm) => set({ contextMenu: cm }),

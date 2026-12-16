@@ -4,6 +4,9 @@
  */
 
 import { getControllerLayout } from '../core/controllerLayout';
+import { getMcuBoardSpec } from '../mcu/boards';
+import { buildMcuVisualSnapshot, createInitialMcuState, stepMcuBoard } from '../mcu/runtime';
+import type { McuRuntimeState } from '../mcu/types';
 import { siemensCountsToMa, siemensCountsToVolts } from '../plc/analog';
 import { getPlcLayout, normalizePlcAddress } from '../plc/layout';
 import { buildPlcVisualSnapshot, createInitialPlcState, stepPlcModular } from '../plc/runtime';
@@ -65,6 +68,7 @@ interface RuntimeState {
   swInit: boolean;
   ctrl?: IndustrialControllerState;
   plc?: PlcRuntimeState;
+  mcu?: McuRuntimeState;
   // Instrumentos virtuales (True-RMS, frecuencímetro, vatímetro)
   rmsSq: number;
   pAvg: number;
@@ -245,6 +249,11 @@ export class CircuitSimulator {
             def.modelType === 'plc_modular'
               ? createInitialPlcState()
               : undefined,
+          mcu: (() => {
+            if (def.modelType !== 'mcu_board') return undefined;
+            const spec = getMcuBoardSpec(def.id);
+            return spec ? createInitialMcuState(spec) : undefined;
+          })(),
           rmsSq: 0,
           pAvg: 0,
           freqHz: 0,
@@ -308,6 +317,11 @@ export class CircuitSimulator {
           el.def.modelType === 'plc_modular'
             ? createInitialPlcState()
             : undefined,
+        mcu: (() => {
+          if (el.def.modelType !== 'mcu_board') return undefined;
+          const spec = getMcuBoardSpec(el.def.id);
+          return spec ? createInitialMcuState(spec) : undefined;
+        })(),
         rmsSq: 0,
         pAvg: 0,
         freqHz: 0,
@@ -417,6 +431,7 @@ export class CircuitSimulator {
         'dcdc_converter',
         'industrial_controller',
         'plc_modular',
+        'mcu_board',
       ].includes(e.def.modelType)
     );
 
@@ -908,6 +923,59 @@ export class CircuitSimulator {
             } else {
               mna.stampResistor(pinNode, n[1], 1e4);
             }
+          }
+        }
+        break;
+      }
+      case 'mcu_board': {
+        if (n.length < 2 || !el.state.mcu) return;
+        const spec = getMcuBoardSpec(el.def.id);
+        if (!spec) return;
+        const mcu = el.state.mcu;
+        const live = el.comp.liveState ?? {};
+        const usbPowered = live.usbPowered !== undefined ? Boolean(live.usbPowered) : Boolean(p.usbPowered ?? true);
+        if (usbPowered) {
+          const gPwr = 2.0;
+          mna.stampConductance(n[0], n[1], gPwr);
+          mna.stampCurrent(n[1], n[0], gPwr * spec.vLogic);
+        } else {
+          mna.stampResistor(n[0], n[1], 100);
+        }
+
+        const pwmFreq = Math.max(20, Number(p.pwmFreqHz ?? 500));
+        const phase = (((t * pwmFreq) % 1) + 1) % 1;
+
+        for (let idx = 2; idx < spec.pins.length; idx++) {
+          const pinNode = n[idx];
+          if (pinNode === undefined) continue;
+          const pinCfg = spec.pins[idx];
+          const mode = mcu.pinModes[pinCfg.id] ?? 'INPUT';
+          if (!mcu.powered) {
+            mna.stampResistor(pinNode, n[1], 1e5);
+            continue;
+          }
+          if (mode === 'OUTPUT') {
+            const outV = mcu.pinOutDigital[pinCfg.id] ? spec.vLogic : 0;
+            const gOut = 1 / 25;
+            mna.stampConductance(pinNode, n[1], gOut);
+            if (outV > 0) mna.stampCurrent(n[1], pinNode, gOut * outV);
+          } else if (mode === 'PWM') {
+            const duty = (mcu.pinOutPwm[pinCfg.id] ?? 0) / 255;
+            const outV = duty >= 0.996 ? spec.vLogic : duty <= 0.004 ? 0 : phase < duty ? spec.vLogic : 0;
+            const gOut = 1 / 25;
+            mna.stampConductance(pinNode, n[1], gOut);
+            if (outV > 0) mna.stampCurrent(n[1], pinNode, gOut * outV);
+          } else if (mode === 'DAC') {
+            const outV = ((mcu.pinOutDac[pinCfg.id] ?? 0) / 255) * spec.vLogic;
+            const gOut = 1 / 50;
+            mna.stampConductance(pinNode, n[1], gOut);
+            if (outV > 0) mna.stampCurrent(n[1], pinNode, gOut * outV);
+          } else if (mode === 'INPUT_PULLUP') {
+            const gPull = 1 / 30000;
+            mna.stampConductance(pinNode, n[1], gPull + 1e-6);
+            mna.stampCurrent(n[1], pinNode, gPull * spec.vLogic);
+          } else {
+            mna.stampResistor(pinNode, n[1], 1e6);
           }
         }
         break;
@@ -1565,6 +1633,32 @@ export class CircuitSimulator {
           });
           break;
         }
+        case 'mcu_board': {
+          if (n.length < 2 || !el.state.mcu) break;
+          const spec = getMcuBoardSpec(el.def.id);
+          if (!spec) break;
+          const live = el.comp.liveState ?? {};
+          const v0 = this.getNodeV(x, n[0]);
+          const v1 = this.getNodeV(x, n[1]);
+          const pinVoltages: Record<string, number> = {};
+          for (let idx = 2; idx < spec.pins.length; idx++) {
+            const pinNode = n[idx];
+            pinVoltages[spec.pins[idx].id] =
+              pinNode !== undefined ? this.getNodeV(x, pinNode) - v1 : 0;
+          }
+          const usbPowered =
+            live.usbPowered !== undefined ? Boolean(live.usbPowered) : Boolean(p.usbPowered ?? true);
+          stepMcuBoard(el.state.mcu, spec, {
+            vSup: v0 - v1,
+            usbPowered,
+            pinVoltages,
+            dt,
+            pwmFreqHz: Number(p.pwmFreqHz ?? 500),
+            sketchCode: String(live.mcuSketch ?? p.mcuSketch ?? ''),
+            resetNonce: Number(live.mcuResetNonce ?? 0),
+          });
+          break;
+        }
         case 'transformer': {
           if (n.length < 2) break;
           const lp = Math.max(1e-4, Number(p.lp ?? 1));
@@ -1995,6 +2089,13 @@ export class CircuitSimulator {
         }
         break;
       }
+      case 'mcu_board': {
+        if (n.length >= 2 && el.state.mcu) {
+          v = this.getNodeV(x, n[0]) - this.getNodeV(x, n[1]);
+          i = el.state.mcu.powered ? 0.045 : 0;
+        }
+        break;
+      }
       case 'diode':
       case 'led':
       case 'zener': {
@@ -2281,6 +2382,11 @@ export class CircuitSimulator {
           execMode,
           Boolean(live.bridgeConnected ?? false)
         );
+      } else if (type === 'mcu_board' && el.state.mcu) {
+        const spec = getMcuBoardSpec(el.def.id);
+        if (spec) {
+          visualStates[el.comp.id] = buildMcuVisualSnapshot(el.state.mcu, spec);
+        }
       } else if (type === 'voltmeter_ac') {
         visualStates[el.comp.id] = { rms: Math.sqrt(Math.max(0, el.state.rmsSq)) };
       } else if (type === 'ammeter_ac') {
@@ -2883,6 +2989,59 @@ export class CircuitSimulator {
                 }
               } else {
                 addBranch(pIdx, 1, (v[pIdx] - v[1]) / 1e4);
+              }
+            }
+          }
+        }
+        break;
+      }
+      case 'mcu_board': {
+        if (n.length >= 2 && el.state.mcu) {
+          const spec = getMcuBoardSpec(el.def.id);
+          if (spec) {
+            const mcu = el.state.mcu;
+            const live = el.comp.liveState ?? {};
+            const addBranch = (a: number, b: number, iFromAToB: number) => {
+              if (a < out.length && b < out.length) {
+                out[a] -= iFromAToB;
+                out[b] += iFromAToB;
+              }
+            };
+            const v = n.map((nid) => this.getNodeV(x, nid));
+            const usbPowered =
+              live.usbPowered !== undefined ? Boolean(live.usbPowered) : Boolean(prm.usbPowered ?? true);
+            if (usbPowered) {
+              addBranch(1, 0, 2.0 * (spec.vLogic - (v[0] - v[1])));
+            } else {
+              addBranch(0, 1, (v[0] - v[1]) / 100);
+            }
+
+            const pwmFreq = Math.max(20, Number(prm.pwmFreqHz ?? 500));
+            const phase = (((this.time * pwmFreq) % 1) + 1) % 1;
+
+            for (let idx = 2; idx < spec.pins.length; idx++) {
+              if (idx >= v.length) continue;
+              const pinCfg = spec.pins[idx];
+              const mode = mcu.pinModes[pinCfg.id] ?? 'INPUT';
+              const vPin = v[idx] - v[1];
+              if (!mcu.powered) {
+                addBranch(idx, 1, vPin / 1e5);
+                continue;
+              }
+              if (mode === 'OUTPUT') {
+                const outV = mcu.pinOutDigital[pinCfg.id] ? spec.vLogic : 0;
+                addBranch(1, idx, (outV - vPin) / 25);
+              } else if (mode === 'PWM') {
+                const duty = (mcu.pinOutPwm[pinCfg.id] ?? 0) / 255;
+                const outV = duty >= 0.996 ? spec.vLogic : duty <= 0.004 ? 0 : phase < duty ? spec.vLogic : 0;
+                addBranch(1, idx, (outV - vPin) / 25);
+              } else if (mode === 'DAC') {
+                const outV = ((mcu.pinOutDac[pinCfg.id] ?? 0) / 255) * spec.vLogic;
+                addBranch(1, idx, (outV - vPin) / 50);
+              } else if (mode === 'INPUT_PULLUP') {
+                addBranch(1, idx, (spec.vLogic - vPin) / 30000);
+              } else {
+                addBranch(idx, 1, vPin / 1e6);
               }
             }
           }

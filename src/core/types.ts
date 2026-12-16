@@ -148,6 +148,7 @@ export type ModelType =
   | 'valve_onoff'
   | 'industrial_controller'
   | 'plc_modular'
+  | 'mcu_board'
   | 'ground'
   | 'vcc'
   | 'terminal'

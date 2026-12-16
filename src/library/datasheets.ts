@@ -5,6 +5,7 @@
  */
 
 import type { ComponentDefinition } from '../core/types';
+import { getMcuBoardSpec } from '../mcu/boards';
 
 export interface DatasheetPinRow {
   pin: string;
@@ -1283,6 +1284,49 @@ export function getDatasheetForDefinition(def: ComponentDefinition): ComponentDa
       title: `${def.name} — ${def.subcategory}`,
       summary: def.description,
     };
+  }
+
+  // Hojas de datos generadas dinámicamente desde cada placa MCU real
+  if (def.modelType === 'mcu_board') {
+    const spec = getMcuBoardSpec(def.id);
+    if (spec) {
+      return {
+        defId: def.id,
+        title: `${spec.name} (${spec.chip})`,
+        family: `Microcontroladores y Placas Dev — ${spec.subcategory}`,
+        signalType: `Lógica CMOS ${spec.vLogic} V · ADC ${spec.adcBits}-bit · PWM / DAC`,
+        typicalCodes: `U1, MCU (${spec.chip})`,
+        connectorInfo: spec.pkg,
+        summary: spec.description,
+        principle:
+          `Microcontrolador ${spec.chip} a ${spec.clockLabel} modelado eléctricamente en el motor MNA: cada pin GPIO actúa como driver push-pull de 25 Ω (${spec.vLogic} V / 0 V), entrada de alta impedancia (1 MΩ) o INPUT_PULLUP (30 kΩ a ${spec.vLogic} V), PWM hardware real y ADC de ${spec.adcBits} bits.`,
+        specs: [
+          { label: 'Microcontrolador / SoC', value: spec.chip },
+          { label: 'Frecuencia de reloj', value: spec.clockLabel },
+          { label: 'Tensión lógica', value: `${spec.vLogic} VDC (mín. ${spec.vMinSupply} V)` },
+          { label: 'Resolución ADC', value: `${spec.adcBits} bits (0..${spec.adcBits === 12 ? 4095 : 1023})` },
+          { label: 'LED integrado (LED_BUILTIN)', value: spec.ledPin },
+        ],
+        pins: spec.pins.map((p) => ({
+          pin: p.name,
+          signal: p.caps.join(', ').toUpperCase(),
+          measurable: p.caps.includes('power')
+            ? `+${spec.vLogic} V regulados`
+            : p.caps.includes('ground')
+              ? '0 VDC'
+              : `0..${spec.vLogic} V${p.caps.includes('analog') ? ' (ADC)' : ''}${p.caps.includes('pwm') ? ' (PWM)' : ''}${p.caps.includes('dac') ? ' (DAC)' : ''}`,
+        })),
+        diagnostics: [
+          `Conecta siempre ${spec.pins[1]?.name ?? 'GND'} a la referencia de tierra (GND) del circuito externo.`,
+          `Las entradas analógicas leen de 0 V a ${spec.vLogic} V; tensiones superiores se saturan al valor máximo del ADC.`,
+          'Haz clic derecho sobre el componente → "Programar MCU (IDE / Monitor Serie)..." para editar el código C/C++ o abrir el Monitor Serie.',
+        ],
+        safetyNotes:
+          `Respete el nivel lógico de ${spec.vLogic} VDC en los pines GPIO y conecte resistencias limitadoras en serie con LEDs (220–470 Ω).`,
+        simuplantGuide:
+          'Activa "Alimentación USB interna" en Propiedades o alimenta el pin de potencia con una fuente externa, edita el código Arduino y observa los pines y Serial en vivo.',
+      };
+    }
   }
 
   // Fallback estructurado para cualquier otro componente del catálogo CircuitMay

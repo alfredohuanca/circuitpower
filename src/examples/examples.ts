@@ -1537,4 +1537,153 @@ export const EXAMPLE_CIRCUITS: ExampleCircuit[] = [
         []
       ),
   },
+
+  // 34. Arduino UNO R3: Potenciómetro ADC A0 -> PWM D9 + Blink D13
+  {
+    id: 'mcu_arduino_uno_pwm_blink',
+    name: '34. Arduino UNO R3: ADC (A0) → PWM (D9) + Blink (D13)',
+    category: 'Microcontroladores y Placas Dev',
+    description:
+      'Arduino UNO R3 leyendo potenciómetro en A0 (10-bit), regulando ciclo PWM en D9 y parpadeando LED en D13 con Monitor Serie.',
+    dt: 200e-6,
+    stepsPerFrame: 25,
+    build: () =>
+      buildProject(
+        'Arduino UNO R3 — Control PWM desde ADC A0 y Blink D13',
+        [
+          makeComp('pot1', 'pot_linear', 'RV1', 7, 9, { resistance: 10000, position: 0.6 }, 90),
+          makeComp('gnd1', 'gnd', 'GND', 8, 14),
+          makeComp('uno1', 'mcu_arduino_uno', 'U1', 16, 12, {
+            usbPowered: true,
+            pwmFreqHz: 500,
+            mcuSketch:
+              'void setup() {\n  Serial.begin(115200);\n  pinMode(D9, OUTPUT);\n  pinMode(D13, OUTPUT);\n}\n\nvoid loop() {\n  int adc = analogRead(A0);\n  int pwm = map(adc, 0, 1023, 0, 255);\n  analogWrite(D9, pwm);\n  digitalWrite(D13, HIGH);\n  Serial.print("A0=");\n  Serial.println(adc);\n  delay(10);\n  digitalWrite(D13, LOW);\n  delay(10);\n}',
+          }),
+          makeComp('r_pwm', 'res_generic', 'R_PWM', 24, 14, { resistance: 330 }),
+          makeComp('r_led', 'res_generic', 'R_LED', 24, 18, { resistance: 330 }),
+          makeComp('d_led', 'led_red', 'LED1', 28, 18, {}),
+        ],
+        [
+          makeWire('w_5v', [[7, 7], [11, 7]]),
+          makeWire('w_pot_g', [[7, 11], [8, 11], [8, 8], [11, 8]]),
+          makeWire('w_gnd', [[8, 11], [8, 14]]),
+          makeWire('w_a0', [[9, 9], [11, 9]]),
+          makeWire('w_d9', [[21, 14], [22, 14]]),
+          makeWire('w_d13', [[21, 18], [22, 18]]),
+          makeWire('w_rpwm_g', [[26, 14], [26, 16], [30, 16], [30, 21], [8, 21], [8, 14]]),
+          makeWire('w_led_g', [[30, 18], [30, 21]]),
+        ],
+        [
+          {
+            id: 'sc-uno-d9',
+            title: 'U1 D9 (Salida PWM 500 Hz)',
+            componentId: 'r_pwm',
+            showVoltage: true,
+            showCurrent: true,
+            xyMode: false,
+            autoScale: true,
+            vScale: 2,
+            iScale: 0.01,
+            timeWindowMs: 10,
+          },
+          {
+            id: 'sc-uno-d13',
+            title: 'LED1 en D13 (Blink)',
+            componentId: 'd_led',
+            showVoltage: true,
+            showCurrent: true,
+            xyMode: false,
+            autoScale: true,
+            vScale: 2,
+            iScale: 0.01,
+            timeWindowMs: 50,
+          },
+        ]
+      ),
+  },
+
+  // 35. ESP32-WROOM: ADC 12-bit + DAC GPIO25 + Monitor Serie
+  {
+    id: 'mcu_esp32_adc_dac',
+    name: '35. ESP32-WROOM-32: ADC 12-bit + DAC (GPIO25) + LED GPIO2',
+    category: 'Microcontroladores y Placas Dev',
+    description:
+      'ESP32-WROOM a 3,3 V leyendo potenciómetro en GPIO34 (0..4095), reproduciendo DAC analógico en GPIO25 y enviando telemetría serie.',
+    dt: 200e-6,
+    stepsPerFrame: 25,
+    build: () =>
+      buildProject(
+        'ESP32-WROOM-32 — ADC 12-bit, DAC GPIO25 y Serie',
+        [
+          makeComp('pot1', 'pot_linear', 'RV1', 7, 10, { resistance: 10000, position: 0.5 }, 90),
+          makeComp('gnd1', 'gnd', 'GND', 6, 15),
+          makeComp('esp1', 'mcu_esp32', 'U_ESP', 16, 12, {
+            usbPowered: true,
+            mcuSketch:
+              'void setup() {\n  Serial.begin(115200);\n  pinMode(GPIO2, OUTPUT);\n}\n\nvoid loop() {\n  int adc = analogRead(GPIO34);\n  int dac = map(adc, 0, 4095, 0, 255);\n  dacWrite(GPIO25, dac);\n  digitalWrite(GPIO2, adc > 2000 ? HIGH : LOW);\n  Serial.print("ESP32 ADC=");\n  Serial.println(adc);\n  delay(10);\n}',
+          }),
+          makeComp('r_dac', 'res_generic', 'R_DAC', 13, 18, { resistance: 2200 }, 90),
+          makeComp('r_led', 'res_generic', 'R_LED', 24, 8, { resistance: 220 }),
+          makeComp('d_led', 'led_blue', 'LED_IO2', 28, 8, {}),
+        ],
+        [
+          makeWire('w_3v3', [[7, 8], [11, 8]]),
+          makeWire('w_gnd_pot', [[7, 12], [6, 12], [6, 9], [11, 9]]),
+          makeWire('w_gnd_sym', [[6, 12], [6, 15]]),
+          makeWire('w_adc', [[9, 10], [11, 10]]),
+          makeWire('w_dac', [[11, 14], [13, 14], [13, 16]]),
+          makeWire('w_dac_g', [[13, 20], [6, 20], [6, 15]]),
+          makeWire('w_io2', [[21, 8], [22, 8]]),
+          makeWire('w_led_g', [[30, 8], [30, 20], [13, 20]]),
+        ],
+        [
+          {
+            id: 'sc-esp-dac',
+            title: 'GPIO25 Salida DAC (0..3,3 V)',
+            componentId: 'r_dac',
+            showVoltage: true,
+            showCurrent: false,
+            xyMode: false,
+            autoScale: true,
+            vScale: 1,
+            iScale: 0.005,
+            timeWindowMs: 25,
+          },
+        ]
+      ),
+  },
+
+  // 36. STM32F103 Blue Pill: Pulsador INPUT_PULLUP en PA0 -> LED en PC13
+  {
+    id: 'mcu_stm32_bluepill_pullup',
+    name: '36. STM32F103 Blue Pill: Pulsador INPUT_PULLUP → LED PC13',
+    category: 'Microcontroladores y Placas Dev',
+    description:
+      'STM32F103C8T6 Blue Pill a 3,3 V usando resistencia pull-up interna en PA0 y controlando carga LED en PC13.',
+    dt: 200e-6,
+    stepsPerFrame: 25,
+    build: () =>
+      buildProject(
+        'STM32F103 Blue Pill — INPUT_PULLUP PA0 y Salida PC13',
+        [
+          makeComp('pb1', 'pushbutton_no', 'BTN_PA0', 7, 10, { closed: true }),
+          makeComp('gnd1', 'gnd', 'GND', 5, 13),
+          makeComp('stm1', 'mcu_stm32f103', 'U_STM', 16, 12, {
+            usbPowered: true,
+            mcuSketch:
+              'void setup() {\n  pinMode(PA0, INPUT_PULLUP);\n  pinMode(PC13, OUTPUT);\n}\n\nvoid loop() {\n  int pressed = (digitalRead(PA0) == LOW);\n  digitalWrite(PC13, pressed ? HIGH : LOW);\n  delay(5);\n}',
+          }),
+          makeComp('r_pc13', 'res_generic', 'R_PC13', 24, 8, { resistance: 220 }),
+          makeComp('d_pc13', 'led_green', 'LED_OK', 28, 8, {}),
+        ],
+        [
+          makeWire('w_gnd_bus', [[5, 13], [5, 9], [11, 9]]),
+          makeWire('w_pb_g', [[5, 10], [5, 13]]),
+          makeWire('w_pa0', [[9, 10], [11, 10]]),
+          makeWire('w_pc13', [[21, 8], [22, 8]]),
+          makeWire('w_led_g', [[30, 8], [30, 19], [5, 19], [5, 13]]),
+        ],
+        []
+      ),
+  },
 ];

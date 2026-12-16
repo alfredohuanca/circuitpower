@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import { useAppStore } from '../editor/store';
 import { buildDefaultParams, getDefinitionById } from '../library/registry';
+import { getMcuBoardSpec } from '../mcu/boards';
 import { renderSchematicCanvas } from '../render/canvasRenderer';
 import { drawComponentSymbol } from '../symbols/drawSymbol';
 
@@ -152,13 +153,20 @@ export const LeftDock: React.FC = () => {
       ctx.rotate((placementRotation * Math.PI) / 180);
       ctx.scale(placementMirrorX ? -1 : 1, placementMirrorY ? -1 : 1);
       const scale =
-        selectedDef.symbolId === 'plc_modular'
-          ? 7.5
-          : selectedDef.symbolId === 'industrial_controller'
-            ? 10
-            : selectedDef.pins.length > 6
-              ? 13
-              : 20;
+        selectedDef.symbolId === 'mcu_board'
+          ? (() => {
+              const spec = getMcuBoardSpec(selectedDef.id);
+              return spec
+                ? Math.min(16, Math.floor(w / (spec.boxHalfW * 2.9)), Math.floor(h / (spec.boxHalfH * 2.4)))
+                : 8;
+            })()
+          : selectedDef.symbolId === 'plc_modular'
+            ? 7.5
+            : selectedDef.symbolId === 'industrial_controller'
+              ? 10
+              : selectedDef.pins.length > 6
+                ? 13
+                : 20;
       drawComponentSymbol(ctx, selectedDef, {
         standard: project.settings.standard,
         strokeColor: '#38bdf8',
