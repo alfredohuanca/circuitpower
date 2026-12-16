@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <defs>
+    <linearGradient id="cm-bolt" x1="20%" y1="5%" x2="80%" y2="95%">
+      <stop offset="0%" stop-color="#facc15" />
+      <stop offset="50%" stop-color="#fb923c" />
+      <stop offset="100%" stop-color="#ef4444" />
+    </linearGradient>
+  </defs>
+  <rect x="4" y="4" width="56" height="56" rx="14" fill="#0f172a" stroke="#38bdf8" stroke-width="2.5" />
+  <path
+    d="M36 10 L17 35 L31 35 L27 54 L47 28 L33 28 Z"
+    fill="url(#cm-bolt)"
+    stroke="#fff7ed"
+    stroke-opacity="0.35"
+    stroke-width="1"
+    stroke-linejoin="round"
+  />
+</svg>
