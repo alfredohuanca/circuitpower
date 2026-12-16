@@ -12,32 +12,46 @@ Este archivo resume el estado completo del proyecto **SimuPlant** para continuar
 ## 2. Estado Actual (Etapa 1 — COMPLETADA Y VERIFICADA)
 - `npm run dev` — servidor de desarrollo Vite (`http://localhost:5173`).
 - `npm run build` — compilación `tsc && vite build` sin errores (bundle estático + Web Worker independiente).
-- `npm run test` — **10 / 10 pruebas de aceptación aprobadas** en `src/tests/acceptance.test.ts`.
+- `npm run test` — **29 / 29 pruebas** aprobadas (`src/tests/acceptance.test.ts` + `src/tests/plc.test.ts`).
 
 ### Arquitectura implementada
-- `src/core/`: modelo multi-hoja (`types.ts`), geometría y cruces (`geometry.ts`), prefijos SI (`si.ts`), extractor de netlist Union-Find (`netlist.ts`), ERC (`erc.ts`), serialización `.simuplant.json` + IndexedDB + exportador SPICE `.cir` (`serialization.ts`).
+- `src/core/`: modelo multi-hoja (`types.ts`), layout dinámico de controladores (`controllerLayout.ts`), geometría y cruces/fusión de tramos colineales (`geometry.ts`), prefijos SI (`si.ts`), extractor de netlist Union-Find (`netlist.ts`), ERC (`erc.ts`), serialización `.simuplant.json` + IndexedDB + exportador SPICE `.cir` (`serialization.ts`).
 - `src/engine/`: solver MNA (`mnaMatrix.ts`), LU con pivoteo parcial y diagnóstico de lazos/singularidad (`linearSolver.ts`), motor transitorio Trapezoidal / Backward Euler + Newton-Raphson + digital (`simulator.ts`), solver KCL de corriente exacta por segmento de cable (`wireFlow.ts`), Web Worker (`worker.ts`, `useSimulationWorker.ts`).
-- `src/models/`: modelos no lineales C1 (`semiconductors.ts`: diodo Shockley/Zener, BJT, MOSFET, IGBT).
-- `src/library/`: registro extensible con plugins (`registry.ts`), plantillas de pines/parámetros (`templates.ts`), catálogo por datos de **≥ 250 componentes** (`catalogData.ts`) incluyendo marcadores deshabilitados de Etapa 2/3.
+- `src/models/`: modelos no lineales C1 (`semiconductors.ts`: diodo Shockley/Zener, BJT, MOSFET, IGBT) y modelos industriales de sensores, interruptores, relés, válvulas, DC-DC y controladores (`industrial.ts`).
+- `src/library/`: registro extensible con plugins (`registry.ts`), plantillas de pines/parámetros (`templates.ts`), catálogo por datos de **≥ 280 componentes** (`catalogData.ts`, incluyendo **38 dispositivos industriales** y marcadores deshabilitados de Etapa 2/3) y hojas de datos técnicas integradas (`datasheets.ts`).
 - `src/symbols/`: primitivas vectoriales propias intercambiables entre **IEC 60617** (defecto) y **ANSI/IEEE 315** (`drawSymbol.ts`).
 - `src/render/`: paleta de colores Falstad voltaje/potencia (`falstadColors.ts`), render Canvas 2D con puntos amarillos integrados por segmento (`canvasRenderer.ts`), osciloscopios con modo XY, Pico/RMS/Frecuencia y CSV (`scopeRenderer.ts`).
 - `src/editor/`: estado global Zustand + historial ilimitado Undo/Redo (`store.ts`).
-- `src/ui/`: `MenuBar.tsx`, `ModeSelector.tsx`, `LeftDock.tsx` (Overview + DEVICES + botón `P`), `PickDevicesDialog.tsx`, `SchematicCanvas.tsx`, `RightSimPanel.tsx`, `ScopeDock.tsx`, `PropertiesDialog.tsx`.
-- `src/examples/`: **26 circuitos de ejemplo** (`examples.ts`), arrancando por defecto en el Medio Puente IGBT 5 kHz.
+- `src/ui/`: `MenuBar.tsx`, `ModeSelector.tsx`, `LeftDock.tsx` (Overview + DEVICES + botón `P`), `PickDevicesDialog.tsx`, `DatasheetDialog.tsx`, `SchematicCanvas.tsx`, `RightSimPanel.tsx`, `ScopeDock.tsx`, `PropertiesDialog.tsx`.
+- `src/examples/`: **33 circuitos de ejemplo** (`examples.ts`), arrancando por defecto en el Medio Puente IGBT 5 kHz e incluyendo banco de diagnóstico industrial (`#30`) y 3 estaciones PLC S7-400/S7-1500 (`#31–#33`).
+- `src/plc/` y `tools/plc-bridge/`: ecosistema PLC modular completo (perfiles S7-400/300/1200/1500/ET200, escalado `0..27648`, editor Ladder KOP + SCL + importador `.scl`/AWL/CSV, puente local WebSocket ↔ `mock_s7` / `s7comm` / `modbus_tcp` / `opcua`).
 - `src/importers/`: contrato vacío preparado para Etapa 5 (importación PDF/imagen multipágina).
 
-## 3. Decisiones Técnicas y Correcciones Clave de la Etapa 1
+## 3. Reglas de Negocio y Usabilidad CAD (Requisitos del Usuario)
+1. **Propiedades con scroll y E/S dinámicas en controladores**: el diálogo de propiedades (`PropertiesDialog.tsx`) mantiene fijos encabezado y botones de acción con desplazamiento interno al expandir parámetros avanzados, y los controladores industriales permiten agregar/quitar canales de entrada y salida eligiendo el tipo de señal (`ai_ma`, `ai_v`, `in_pwm`, `in_freq`, `di`, `do`, `pwm_prop`, `vref`, etc.).
+2. **Selección por área completa**: la ventana de selección por arrastre en el esquema selecciona y mueve/elimina conjuntamente todo lo incluido o intersectado (componentes, cables, etiquetas de red, textos y formas gráficas).
+3. **Ubicación clara de etiquetas de referencia (`refDes`)**: el identificador del componente se dibuja a un costado del cuerpo para evitar que se confunda con nodos o uniones de cables.
+4. **Instrumentos Virtuales estilo Proteus y mediciones exactas**: al activar la herramienta de Instrumentos Virtuales, `LeftDock` muestra la lista completa de instrumentos (osciloscopio, analizador lógico, multímetro, voltímetros AC/DC, amperímetros AC/DC, vatímetro, óhmetro, frecuencímetro, generadores y sondas) con cálculo físico exacto (incluido óhmetro).
+5. **Catálogo de 38 dispositivos industriales y documentación integrada**: incorpora sensores analógicos 4–20 mA / 0,2–4,8 V / 0–10 V, sensores inductivos PNP, niveles NPN/PNP, presostatos, termostatos, interruptores de contaminación/cabina, electroválvulas ON/OFF y proporcionales, relés IEC/alta potencia, doble diodo y conversor 24V→12V (excluyendo conectores/borneras pasivas), todos con Hoja de Datos / Manual en la app y en `docs/manual_sensores_dispositivos_industriales.md`.
+6. **Selector `Pick Devices` estilo Proteus y navegación por teclado**: al abrir `Pick Devices` se reinician búsqueda y filtros automáticamente, cuenta con botón `×` de limpieza, limpia consultas sin coincidencia al cambiar de categoría, ofrece rescate de `Limpiar filtros` y permite recorrer listas con teclado (`↑`/`↓`, `RePág`/`AvPág`, `Inicio`/`Fin`, `Enter`, `Esc`) tanto en `Pick Devices` como en `LeftDock`.
+7. **Cruces de cables sin nodo automático y cableado continuo**: cruzar dos cables en `+` nunca genera unión ni nodo automático (aun si uno está dividido en tramos colineales); solo conectan uniones en `T` reales o nodos explícitos colocados con la herramienta de Unión (`J`). El trazado ortogonal es continuo multiclic (`Tab` alterna esquina en `L`) y fusiona extensiones colineales libres sin crear vértices fantasma.
+8. **Coherencia entre dispositivo resaltado y vista previa de símbolo**: toda vista previa del símbolo (`Pick Devices`, `LeftDock`, `DatasheetDialog` y fantasma de colocación) debe renderizarse usando los parámetros por defecto reales del dispositivo (`def.params` + `def.fixedParams`) y mostrar sus características reales (rangos de ingeniería, umbrales `NA`/`NC`, salida `NPN`/`PNP`, resistencia/corriente de bobina y `VREF`) para que nunca muestre valores genéricos incoherentes con el elemento seleccionado.
+9. **Ecosistema PLC Modular (Perfiles S7 + Modo Web + Puente Online)**: los PLCs modulares (`PLC-400`, `PLC-300`, `PLC-1200`, `PLC-1500`, `PLC-ET200`) comparten un único bloque eléctrico en el esquema (`L+/M`, `DI 24V`, `AI 4–20mA / 0–10V` escalado `0..27648` con rotura de hilo `<3,6 mA`, `DO 24V`, `AO`) con tarjetas E/S configurables y 3 modos de ejecución: Ladder KOP web, texto SCL web (con importador `.scl`/AWL/CSV y exportador `.scl`) y puente local Online (`npm run bridge`) para STEP 7 / TIA Portal / PLCSIM / PLC físico.
+
+## 4. Decisiones Técnicas y Correcciones Clave de la Etapa 1
 1. **Zustand v5 (`useSyncExternalStore`)**: NUNCA devolver literales nuevos (`?? []` o `{}`) dentro de un selector `useAppStore(...)`. Usar constantes estables a nivel de módulo (ej. `EMPTY_SAMPLES` en `src/ui/ScopeDock.tsx`).
 2. **Sentido físico de puntos amarillos de corriente**: `src/engine/wireFlow.ts` resuelve un grafo resistivo unitario por componente conexa usando las inyecciones exactas por pin (`computePinInjections` en `simulator.ts`), asegurando KCL en cada unión y 0 A en ramas muertas (como el stub de `GND`).
 3. **Animación sin saltos ni reversas falsas**: en `src/ui/SchematicCanvas.tsx` y `src/render/canvasRenderer.ts`, la fase de cada segmento se **integra incrementalmente** (`phase += dt * speed`) en lugar de multiplicar `tiempoTotal * velocidad`, evitando inversiones visuales cuando la magnitud de corriente oscila (ej. rizado PWM 5 kHz).
 4. **ErrorBoundary global**: configurado en `src/main.tsx`.
 
-## 4. Documentos de Referencia en `docs/`
+## 5. Documentos de Referencia en `docs/`
 - `docs/implementation_plan.md` — Plan de arquitectura y modelo de datos de la Etapa 1.
 - `docs/walkthrough.md` — Resumen de entrega, pruebas, limitaciones conocidas y propuesta de Etapa 2.
 - `docs/historial_sesion_etapa1.md` — Registro completo de la conversación y cambios realizados.
+- `docs/manual_sensores_dispositivos_industriales.md` — Manual completo de sensores, actuadores y controladores industriales.
+- `docs/guia_plc_siemens_step7_tia_portal.md` — Guía de PLCs modulares (Ladder/SCL/AWL web y puente Online STEP 7 / TIA Portal).
 
-## 5. Próximos Pasos (Etapa 2 — Potencia y Accionamientos)
+## 6. Próximos Pasos (Etapa 2 — Potencia y Accionamientos)
 1. Drivers de compuerta IGBT aislados (`IR2110`, `IR2113`, `TLP250`, `HCPL-3120`, `1ED3124`) con bootstrap y tiempo muerto.
 2. Pérdidas de conducción/conmutación y modelo térmico Foster/Cauer (`Tj(t)`).
 3. Snubbers RC/RCD y parásitos (`Cies/Coes/Cres`, inductancia de bus).

@@ -4,6 +4,7 @@
 
 import { create } from 'zustand';
 import { runERC } from '../core/erc';
+import { getComponentPinPositions, mergeCollinearWire, pointKey } from '../core/geometry';
 import {
   createEmptyProject,
   deserializeProject,
@@ -75,6 +76,8 @@ export interface AppState {
   cursorGrid: Point;
   pickDialogOpen: boolean;
   propertiesCompId: string | null;
+  plcIdeCompId: string | null;
+  datasheetDefId: string | null;
   ercPanelOpen: boolean;
   contextMenu: ContextMenuState | null;
   favorites: string[];
@@ -98,7 +101,7 @@ export interface AppState {
   // Acciones
   getActiveSheet: () => Sheet;
   setMode: (mode: EditorMode) => void;
-  setSelectedDeviceId: (defId: string | null) => void;
+  setSelectedDeviceId: (defId: string | null, keepMode?: boolean) => void;
   rotatePlacement: (delta: 90 | -90) => void;
   mirrorPlacement: (axis: 'x' | 'y') => void;
   setSelectedIds: (ids: string[]) => void;
@@ -107,6 +110,8 @@ export interface AppState {
   setCursorGrid: (pt: Point) => void;
   setPickDialogOpen: (open: boolean) => void;
   setPropertiesCompId: (id: string | null) => void;
+  setPlcIdeCompId: (id: string | null) => void;
+  setDatasheetDefId: (id: string | null) => void;
   setErcPanelOpen: (open: boolean) => void;
   setContextMenu: (cm: ContextMenuState | null) => void;
   toggleFavorite: (defId: string) => void;
@@ -123,7 +128,14 @@ export interface AppState {
 
   // Edición de esquema (con Undo/Redo)
   placeComponent: (defId: string, x: number, y: number) => ComponentInstance | null;
-  moveComponents: (moves: Record<string, Point>, recordHistory?: boolean) => void;
+  moveComponents: (
+    moves: Record<string, Point>,
+    recordHistory?: boolean,
+    wireMoves?: Record<string, Point[]>,
+    labelMoves?: Record<string, Point>,
+    textMoves?: Record<string, Point>,
+    shapeMoves?: Record<string, { x1: number; y1: number; x2: number; y2: number }>
+  ) => void;
   updateComponentParams: (compId: string, refDes: string, params: Record<string, number | string | boolean>) => void;
   updateComponentLiveState: (compId: string, patch: Record<string, number | boolean | string>) => void;
   rotateSelected: (delta: 90 | -90) => void;
@@ -201,6 +213,8 @@ export const useAppStore = create<AppState>((set, get) => {
     cursorGrid: { x: 0, y: 0 },
     pickDialogOpen: false,
     propertiesCompId: null,
+    plcIdeCompId: null,
+    datasheetDefId: null,
     ercPanelOpen: false,
     contextMenu: null,
     favorites: ['res_generic', 'cap_ceramic', 'ind_generic', 'igbt_irg4pc50', 'igbt_half_bridge_mod'],
@@ -225,7 +239,19 @@ export const useAppStore = create<AppState>((set, get) => {
       return project.sheets.find((s) => s.id === project.activeSheetId) ?? project.sheets[0];
     },
 
-    setMode: (mode) => set({ mode, contextMenu: null }),
+    setMode: (mode) =>
+      set((s) => ({
+        mode,
+        contextMenu: null,
+        showLeftPanel:
+          mode === 'instrument' || mode === 'terminal' || mode === 'generator'
+            ? true
+            : s.showLeftPanel,
+        selectedDeviceId:
+          mode === 'instrument' || mode === 'terminal' || mode === 'generator'
+            ? null
+            : s.selectedDeviceId,
+      })),
     setShowLeftPanel: (show) => set({ showLeftPanel: show }),
     toggleLeftPanel: () => set((s) => ({ showLeftPanel: !s.showLeftPanel })),
     setShowRightPanel: (show) => set({ showRightPanel: show }),
@@ -233,11 +259,14 @@ export const useAppStore = create<AppState>((set, get) => {
     setPresentationMode: (enabled) => set({ presentationMode: enabled, contextMenu: null }),
     togglePresentationMode: () =>
       set((s) => ({ presentationMode: !s.presentationMode, contextMenu: null })),
-    setSelectedDeviceId: (defId) =>
-      set({
+    setSelectedDeviceId: (defId, keepMode = false) =>
+      set((s) => ({
         selectedDeviceId: defId,
-        mode: defId ? 'component' : 'select',
-      }),
+        mode: keepMode ? s.mode : defId ? 'component' : 'select',
+        placementRotation: 0,
+        placementMirrorX: false,
+        placementMirrorY: false,
+      })),
 
     rotatePlacement: (delta) =>
       set((s) => ({
@@ -257,6 +286,8 @@ export const useAppStore = create<AppState>((set, get) => {
     setCursorGrid: (pt) => set({ cursorGrid: pt }),
     setPickDialogOpen: (open) => set({ pickDialogOpen: open }),
     setPropertiesCompId: (id) => set({ propertiesCompId: id }),
+    setPlcIdeCompId: (id) => set({ plcIdeCompId: id }),
+    setDatasheetDefId: (id) => set({ datasheetDefId: id }),
     setErcPanelOpen: (open) => set({ ercPanelOpen: open }),
     setContextMenu: (cm) => set({ contextMenu: cm }),
 
@@ -315,27 +346,69 @@ export const useAppStore = create<AppState>((set, get) => {
       return created;
     },
 
-    moveComponents: (moves, recordHistory = true) => {
+    moveComponents: (
+      moves,
+      recordHistory = true,
+      wireMoves,
+      labelMoves,
+      textMoves,
+      shapeMoves
+    ) => {
+      const applyMoves = (sheet: Sheet) => {
+        for (const comp of sheet.components) {
+          if (moves[comp.id]) {
+            comp.x = Math.round(moves[comp.id].x);
+            comp.y = Math.round(moves[comp.id].y);
+          }
+        }
+        if (wireMoves) {
+          for (const wire of sheet.wires) {
+            if (wireMoves[wire.id]) {
+              wire.points = wireMoves[wire.id].map((pt) => ({
+                x: Math.round(pt.x),
+                y: Math.round(pt.y),
+              }));
+            }
+          }
+        }
+        if (labelMoves) {
+          for (const lbl of sheet.netLabels) {
+            if (labelMoves[lbl.id]) {
+              lbl.x = Math.round(labelMoves[lbl.id].x);
+              lbl.y = Math.round(labelMoves[lbl.id].y);
+            }
+          }
+        }
+        if (textMoves) {
+          for (const tx of sheet.texts) {
+            if (textMoves[tx.id]) {
+              tx.x = Math.round(textMoves[tx.id].x);
+              tx.y = Math.round(textMoves[tx.id].y);
+            }
+          }
+        }
+        if (shapeMoves) {
+          for (const sh of sheet.shapes) {
+            if (shapeMoves[sh.id]) {
+              sh.x1 = Math.round(shapeMoves[sh.id].x1);
+              sh.y1 = Math.round(shapeMoves[sh.id].y1);
+              sh.x2 = Math.round(shapeMoves[sh.id].x2);
+              sh.y2 = Math.round(shapeMoves[sh.id].y2);
+            }
+          }
+        }
+      };
+
       if (recordHistory) {
         commitProject((p) => {
           const sheet = p.sheets.find((s) => s.id === p.activeSheetId) ?? p.sheets[0];
-          for (const comp of sheet.components) {
-            if (moves[comp.id]) {
-              comp.x = Math.round(moves[comp.id].x);
-              comp.y = Math.round(moves[comp.id].y);
-            }
-          }
+          applyMoves(sheet);
         }, true);
       } else {
         set((s) => {
           const next = cloneProject(s.project);
           const sheet = next.sheets.find((sh) => sh.id === next.activeSheetId) ?? next.sheets[0];
-          for (const comp of sheet.components) {
-            if (moves[comp.id]) {
-              comp.x = Math.round(moves[comp.id].x);
-              comp.y = Math.round(moves[comp.id].y);
-            }
-          }
+          applyMoves(sheet);
           return { project: next };
         });
       }
@@ -478,7 +551,17 @@ export const useAppStore = create<AppState>((set, get) => {
       if (points.length < 2) return;
       commitProject((p) => {
         const sheet = p.sheets.find((s) => s.id === p.activeSheetId) ?? p.sheets[0];
-        sheet.wires.push({ id: uid('w'), points, isBus });
+        const protectedKeys = new Set<string>();
+        for (const c of sheet.components) {
+          const def = getDefinitionById(c.definitionId);
+          if (!def) continue;
+          for (const pinPt of getComponentPinPositions(c, def)) {
+            protectedKeys.add(pointKey(pinPt));
+          }
+        }
+        for (const j of sheet.junctions) protectedKeys.add(pointKey(j));
+        for (const lbl of sheet.netLabels) protectedKeys.add(pointKey(lbl));
+        sheet.wires = mergeCollinearWire(sheet.wires, points, isBus, uid('w'), protectedKeys);
       }, true);
     },
 

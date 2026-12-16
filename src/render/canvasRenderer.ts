@@ -5,6 +5,8 @@
  * pines desconectados en círculo rojo, valores flotantes y vista previa de colocación.
  */
 
+import { getControllerLayout } from '../core/controllerLayout';
+import { getPlcLayout } from '../plc/layout';
 import { computeWireJumps, getComponentPinPositions } from '../core/geometry';
 import { extractNetlist } from '../core/netlist';
 import { formatCurrent, formatPower, formatSI, formatVoltage } from '../core/si';
@@ -18,7 +20,7 @@ import type {
   Sheet,
   SimulationFrame,
 } from '../core/types';
-import { getDefinitionById } from '../library/registry';
+import { buildDefaultParams, getDefinitionById } from '../library/registry';
 import { drawComponentSymbol } from '../symbols/drawSymbol';
 import { powerToColor, voltageToColor } from './falstadColors';
 
@@ -304,30 +306,72 @@ export function renderSchematicCanvas(
       ctx.textAlign = 'center';
       ctx.textBaseline = 'alphabetic';
       const isUpright = comp.rotation === 0 || comp.rotation === 180;
+      const isRotatedVert = comp.rotation === 90 || comp.rotation === 270;
       const isVertCircle = isUpright && VERTICAL_CIRCLE_SYMBOLS.has(def.symbolId);
+      const valSummary = getComponentValueLabel(comp, def);
       let labelX = 0;
-      let labelY = comp.rotation === 90 || comp.rotation === 270 ? -2.3 * u : -1.2 * u;
+      let labelY = -1.2 * u;
       let valOffsetY = 12;
+
       if (def.symbolId === 'igbt_half_bridge') {
         labelY = -1.55 * u;
       } else if (def.symbolId === 'igbt_3phase') {
         labelY = -2.1 * u;
       } else if (def.symbolId === 'sensor_temp_4_20ma') {
         labelY = -1.9 * u;
+      } else if (def.symbolId === 'sensor_fuel_0_10v') {
+        labelX = -1.6 * u;
+        labelY = -1.65 * u;
+      } else if (def.symbolId === 'sensor_prox_3w' || def.symbolId === 'sensor_level_3w') {
+        ctx.textAlign = 'right';
+        labelX = -1.9 * u;
+        labelY = 0;
+      } else if (
+        def.symbolId === 'sw_contam' ||
+        def.symbolId === 'sw_thermostat' ||
+        def.symbolId === 'sw_pressure' ||
+        def.symbolId === 'sw_seat'
+      ) {
+        ctx.textAlign = 'right';
+        labelX = -2.0 * u;
+        labelY = -0.15 * u;
+      } else if (def.symbolId === 'rocker_switch') {
+        labelY = -3.35 * u;
+      } else if (def.symbolId === 'relay_dpdt') {
+        labelY = -2.25 * u;
+      } else if (def.symbolId === 'relay_spst' || def.symbolId === 'diode_dual' || def.symbolId === 'dcdc_converter') {
+        labelY = -1.95 * u;
+      } else if (def.symbolId === 'wattmeter' || def.symbolId === 'oscilloscope') {
+        labelY = -1.85 * u;
+      } else if (def.symbolId === 'logic_analyzer') {
+        labelY = -2.8 * u;
       } else if (def.symbolId === 'sensor_volt') {
         labelX = -1.75 * u;
         labelY = -1.5 * u;
       } else if (def.symbolId === 'valve_prop' || def.symbolId === 'valve_onoff') {
-        labelX = -1.75 * u;
-        labelY = -1.2 * u;
+        ctx.textAlign = 'right';
+        labelX = -1.25 * u;
+        labelY = 0.18 * u;
       } else if (def.symbolId === 'industrial_controller') {
+        const ctrlLayout = getControllerLayout(comp.params);
         labelX = -2.4 * u;
-        labelY = -4.9 * u;
+        labelY = -(ctrlLayout.boxHalfH + 0.3) * u;
+      } else if (def.symbolId === 'plc_modular') {
+        const plcLayout = getPlcLayout(comp.params, def.fixedParams);
+        labelX = -3.0 * u;
+        labelY = -(plcLayout.boxHalfH + 0.3) * u;
       } else if (isVertCircle) {
-        labelY = -1.52 * u;
-        valOffsetY = 10.5;
+        // Componentes verticales con bornes arriba/abajo: etiqueta al costado izquierdo
+        ctx.textAlign = 'right';
+        labelX = def.symbolId === 'motor_dc' ? -1.35 * u : -1.15 * u;
+        labelY = valSummary ? -0.15 * u : 0.18 * u;
+      } else if (isRotatedVert) {
+        // Componentes rotados 90°/270° (interruptores, resistencias, diodos, etc.): etiqueta al costado izquierdo
+        ctx.textAlign = 'right';
+        labelX = -0.95 * u;
+        labelY = valSummary ? -0.15 * u : 0.18 * u;
       }
-      const valSummary = getComponentValueLabel(comp, def);
+
       drawCrispLabel(comp.refDes, labelX, labelY);
       if (valSummary) {
         ctx.font = `500 10px ${UI_FONT}`;
@@ -337,6 +381,7 @@ export function renderSchematicCanvas(
 
       // Valores flotantes V / I / P (activables desde menú Ver)
       if (project.settings.showFloatingValues && frame) {
+        ctx.textAlign = 'center';
         const iVal = frame.componentCurrents[comp.id] ?? 0;
         const pVal = frame.componentPowers[comp.id] ?? 0;
         const vVal = pVs && pVs.length >= 2 ? pVs[0] - pVs[1] : pVs?.[0] ?? 0;
@@ -417,6 +462,7 @@ export function renderSchematicCanvas(
     drawComponentSymbol(ctx, g.def, {
       standard: project.settings.standard,
       strokeColor: '#38bdf8',
+      params: buildDefaultParams(g.def),
       unitPx: u,
     });
     ctx.restore();

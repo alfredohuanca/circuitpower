@@ -37,11 +37,11 @@ const MODES: ModeItem[] = [
   { mode: 'netLabel', label: 'Etiqueta de red (L)', icon: <Tag size={15} /> },
   { mode: 'text', label: 'Texto (T)', icon: <Type size={15} /> },
   { mode: 'bus', label: 'Bus', icon: <GitCommitHorizontal size={16} /> },
-  { mode: 'terminal', label: 'Terminales (GND/VCC)', icon: <Plug size={15} />, quickDevice: 'gnd' },
-  { mode: 'generator', label: 'Generadores (DC/AC/PWM)', icon: <Waves size={15} />, quickDevice: 'vsrc_ac' },
+  { mode: 'terminal', label: 'Terminales (GND / VCC)', icon: <Plug size={15} /> },
+  { mode: 'generator', label: 'Generadores (DC / AC / PWM)', icon: <Waves size={15} /> },
   { mode: 'probeV', label: 'Sonda de voltaje', icon: <Zap size={15} />, quickDevice: 'probe_voltage' },
   { mode: 'probeI', label: 'Sonda de corriente', icon: <Activity size={15} />, quickDevice: 'probe_current' },
-  { mode: 'instrument', label: 'Instrumentos virtuales', icon: <Gauge size={15} />, quickDevice: 'inst_voltmeter' },
+  { mode: 'instrument', label: 'Instrumentos virtuales', icon: <Gauge size={15} /> },
   { mode: 'shapeLine', label: 'Línea 2D', icon: <Minus size={15} style={{ transform: 'rotate(-45deg)' }} /> },
   { mode: 'shapeBox', label: 'Caja 2D', icon: <Square size={14} /> },
   { mode: 'shapeCircle', label: 'Círculo 2D', icon: <Circle size={14} /> },
@@ -61,7 +61,8 @@ export const ModeSelector: React.FC = () => {
           title={item.label}
           onClick={() => {
             if (item.quickDevice) {
-              setSelectedDeviceId(item.quickDevice);
+              setMode(item.mode);
+              setSelectedDeviceId(item.quickDevice, true);
             } else {
               setMode(item.mode);
             }

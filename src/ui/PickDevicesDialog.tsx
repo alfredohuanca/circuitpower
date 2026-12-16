@@ -9,10 +9,11 @@
  */
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Clock, Search, Star, X } from 'lucide-react';
+import { BookOpen, Clock, Search, Star, X } from 'lucide-react';
 import type { ComponentDefinition } from '../core/types';
 import { useAppStore } from '../editor/store';
 import {
+  buildDefaultParams,
   getCategories,
   getManufacturers,
   getSubcategories,
@@ -47,10 +48,19 @@ function SymbolPreviewCanvas({ def }: { def: ComponentDefinition | null }) {
     ctx.save();
     ctx.translate(w / 2, h / 2);
     const scale =
-      def.symbolId === 'industrial_controller' ? 12 : def.pins.length > 6 ? 15 : 24;
+      def.symbolId === 'plc_modular'
+        ? 8.2
+        : def.symbolId === 'industrial_controller'
+          ? 12
+          : def.symbolId === 'rocker_switch'
+            ? 16
+            : def.pins.length > 6
+              ? 15
+              : 24;
     drawComponentSymbol(ctx, def, {
       standard,
       strokeColor: theme === 'dark' ? '#38bdf8' : '#0f172a',
+      params: buildDefaultParams(def),
       unitPx: scale,
     });
     ctx.restore();
@@ -73,6 +83,7 @@ export const PickDevicesDialog: React.FC = () => {
   const favorites = useAppStore((s) => s.favorites);
   const recentDevices = useAppStore((s) => s.recentDevices);
   const toggleFavorite = useAppStore((s) => s.toggleFavorite);
+  const setDatasheetDefId = useAppStore((s) => s.setDatasheetDefId);
 
   const [query, setQuery] = useState('');
   const [category, setCategory] = useState('ALL');
@@ -83,9 +94,16 @@ export const PickDevicesDialog: React.FC = () => {
   const [addedToast, setAddedToast] = useState<string | null>(null);
 
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const rowRefs = useRef<Record<string, HTMLTableRowElement | null>>({});
 
   useEffect(() => {
     if (open) {
+      setQuery('');
+      setCategory('ALL');
+      setSubcategory('ALL');
+      setManufacturer('ALL');
+      setFilterMode('all');
+      setSelectedId(null);
       setTimeout(() => inputRef.current?.focus(), 30);
     }
   }, [open]);
@@ -117,7 +135,22 @@ export const PickDevicesDialog: React.FC = () => {
     [results, selectedId]
   );
 
+  useEffect(() => {
+    if (!open || !activeDef) return;
+    rowRefs.current[activeDef.id]?.scrollIntoView({ block: 'nearest' });
+  }, [activeDef, open]);
+
   if (!open) return null;
+
+  const clearAllFilters = () => {
+    setQuery('');
+    setCategory('ALL');
+    setSubcategory('ALL');
+    setManufacturer('ALL');
+    setFilterMode('all');
+    setSelectedId(null);
+    setTimeout(() => inputRef.current?.focus(), 0);
+  };
 
   const handleAdd = (def: ComponentDefinition) => {
     if (def.stage && def.stage > 1) return;
@@ -132,10 +165,30 @@ export const PickDevicesDialog: React.FC = () => {
         className="pick-modal"
         onMouseDown={(e) => e.stopPropagation()}
         onKeyDown={(e) => {
-          if (e.key === 'Escape') setOpen(false);
+          if (e.key === 'Escape') {
+            if (!useAppStore.getState().datasheetDefId) setOpen(false);
+            return;
+          }
           if (e.key === 'Enter' && activeDef) {
             e.preventDefault();
             handleAdd(activeDef);
+            return;
+          }
+          const tag = (e.target as HTMLElement)?.tagName;
+          if (tag !== 'SELECT' && results.length > 0) {
+            const curIdx = activeDef ? results.findIndex((r) => r.id === activeDef.id) : 0;
+            const safeCur = curIdx >= 0 ? curIdx : 0;
+            let nextIdx: number | null = null;
+            if (e.key === 'ArrowDown') nextIdx = Math.min(results.length - 1, safeCur + 1);
+            else if (e.key === 'ArrowUp') nextIdx = Math.max(0, safeCur - 1);
+            else if (e.key === 'PageDown') nextIdx = Math.min(results.length - 1, safeCur + 8);
+            else if (e.key === 'PageUp') nextIdx = Math.max(0, safeCur - 8);
+            else if (tag !== 'INPUT' && e.key === 'Home') nextIdx = 0;
+            else if (tag !== 'INPUT' && e.key === 'End') nextIdx = results.length - 1;
+            if (nextIdx !== null) {
+              e.preventDefault();
+              setSelectedId(results[nextIdx].id);
+            }
           }
         }}
       >
@@ -158,6 +211,20 @@ export const PickDevicesDialog: React.FC = () => {
                 onChange={(e) => setQuery(e.target.value)}
                 placeholder="Ej. IGBT, 7400, diodo, opamp..."
               />
+              {query.length > 0 && (
+                <button
+                  type="button"
+                  className="search-clear-btn"
+                  onClick={() => {
+                    setQuery('');
+                    inputRef.current?.focus();
+                  }}
+                  title="Limpiar búsqueda"
+                  aria-label="Limpiar búsqueda"
+                >
+                  <X size={13} />
+                </button>
+              )}
             </div>
 
             <div className="quick-tabs">
@@ -187,9 +254,23 @@ export const PickDevicesDialog: React.FC = () => {
               className="cascade-list"
               value={category}
               onChange={(e) => {
-                setCategory(e.target.value);
+                const nextCat = e.target.value;
+                setCategory(nextCat);
                 setSubcategory('ALL');
                 setManufacturer('ALL');
+                if (nextCat !== 'ALL' && query.trim().length > 0) {
+                  const hits = searchDefinitions({
+                    query,
+                    category: nextCat,
+                    subcategory: 'ALL',
+                    manufacturer: 'ALL',
+                    onlyFavorites: filterMode === 'fav',
+                    favoriteIds: new Set(favorites),
+                    onlyRecent: filterMode === 'recent',
+                    recentIds: recentDevices,
+                  });
+                  if (hits.length === 0) setQuery('');
+                }
               }}
             >
               <option value="ALL">(Todas las categorías)</option>
@@ -242,7 +323,7 @@ export const PickDevicesDialog: React.FC = () => {
               </span>
               {addedToast && <span className="toast-badge">{addedToast}</span>}
             </div>
-            <div className="results-table-wrap">
+            <div className="results-table-wrap" tabIndex={0}>
               <table className="results-table">
                 <thead>
                   <tr>
@@ -261,6 +342,9 @@ export const PickDevicesDialog: React.FC = () => {
                     return (
                       <tr
                         key={def.id}
+                        ref={(el) => {
+                          rowRefs.current[def.id] = el;
+                        }}
                         className={`${isSel ? 'selected' : ''} ${isFuture ? 'disabled-row' : ''}`}
                         onClick={() => setSelectedId(def.id)}
                         onDoubleClick={() => handleAdd(def)}
@@ -291,9 +375,21 @@ export const PickDevicesDialog: React.FC = () => {
                   })}
                 </tbody>
               </table>
+              {results.length === 0 && (
+                <div className="empty-results-box">
+                  <span>
+                    {query.trim()
+                      ? `No se encontraron dispositivos para «${query.trim()}» con los filtros actuales.`
+                      : 'No se encontraron dispositivos con los filtros actuales.'}
+                  </span>
+                  <button type="button" className="secondary-btn" onClick={clearAllFilters}>
+                    Limpiar filtros
+                  </button>
+                </div>
+              )}
             </div>
             <div className="pick-hint">
-              Doble clic o Enter agrega a <strong>DEVICES</strong> sin cerrar. Puedes agregar varios seguidos.
+              ↑/↓ para recorrer · Doble clic o Enter agrega a <strong>DEVICES</strong> sin cerrar. Puedes agregar varios seguidos.
             </div>
           </div>
 
@@ -312,6 +408,38 @@ export const PickDevicesDialog: React.FC = () => {
                   <div className="preview-sub">Encapsulado: {activeDef.packageName}</div>
                 )}
                 <div className="preview-sub">Pines: {activeDef.pins.length}</div>
+                <div className="preview-desc">{activeDef.description}</div>
+                {(() => {
+                  const mainSpecs = activeDef.params
+                    .filter(
+                      (p) =>
+                        !p.advanced &&
+                        !(typeof p.defaultValue === 'string' && p.defaultValue.startsWith('['))
+                    )
+                    .slice(0, 4);
+                  if (mainSpecs.length === 0) return null;
+                  return (
+                    <div className="preview-specs">
+                      {mainSpecs.map((p) => {
+                        let valStr = String(p.defaultValue);
+                        if (p.type === 'boolean') {
+                          valStr = p.defaultValue ? 'Sí' : 'No';
+                        } else if (p.type === 'select' && p.options) {
+                          const found = p.options.find((o) => o.value === String(p.defaultValue));
+                          if (found) valStr = found.label;
+                        } else if (p.unit) {
+                          valStr = `${valStr} ${p.unit}`;
+                        }
+                        return (
+                          <div key={p.key} className="preview-spec-row">
+                            <span className="preview-spec-key">{p.label}:</span>
+                            <span className="preview-spec-val">{valStr}</span>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  );
+                })()}
                 {activeDef.disabledReason ? (
                   <div className="stage-warning">{activeDef.disabledReason}</div>
                 ) : (
@@ -323,6 +451,14 @@ export const PickDevicesDialog: React.FC = () => {
                     + Añadir a DEVICES
                   </button>
                 )}
+                <button
+                  type="button"
+                  className="secondary-btn full-w"
+                  style={{ marginTop: 6 }}
+                  onClick={() => setDatasheetDefId(activeDef.id)}
+                >
+                  <BookOpen size={13} /> Hoja de datos / Manual
+                </button>
               </div>
             )}
           </div>

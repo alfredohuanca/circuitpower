@@ -19,6 +19,8 @@ import {
   ShieldAlert,
   StepForward,
 } from 'lucide-react';
+import { getControllerLayout } from '../core/controllerLayout';
+import { getPlcLayout } from '../plc/layout';
 import { formatPower, formatTime, parseSI } from '../core/si';
 import { useAppStore } from '../editor/store';
 import type { SimController } from '../engine/useSimulationWorker';
@@ -66,9 +68,25 @@ export const RightSimPanel: React.FC<Props> = ({ simCtrl }) => {
   const voltSensors = sheet.components.filter(
     (c) => getDefinitionById(c.definitionId)?.modelType === 'sensor_volt'
   );
+  const fuelSensors = sheet.components.filter(
+    (c) => getDefinitionById(c.definitionId)?.modelType === 'sensor_fuel_0_10v'
+  );
+  const proxSensors = sheet.components.filter(
+    (c) => getDefinitionById(c.definitionId)?.modelType === 'sensor_prox_3w'
+  );
+  const procSwitches = sheet.components.filter(
+    (c) => getDefinitionById(c.definitionId)?.modelType === 'sensor_switch_2w'
+  );
+  const rockerSwitches = sheet.components.filter(
+    (c) => getDefinitionById(c.definitionId)?.modelType === 'rocker_switch'
+  );
   const industrialCtrls = sheet.components.filter(
     (c) => getDefinitionById(c.definitionId)?.modelType === 'industrial_controller'
   );
+  const plcModules = sheet.components.filter(
+    (c) => getDefinitionById(c.definitionId)?.modelType === 'plc_modular'
+  );
+  const setPlcIdeCompId = useAppStore((s) => s.setPlcIdeCompId);
 
   const handleRunTo = () => {
     const val = parseSI(runToInput);
@@ -236,11 +254,16 @@ export const RightSimPanel: React.FC<Props> = ({ simCtrl }) => {
           </div>
         </div>
 
-        {/* Controles en vivo para Potenciómetros, Sensores y Controladores Industriales */}
+        {/* Controles en vivo para Potenciómetros, Sensores, Interruptores y Controladores Industriales */}
         {(pots.length > 0 ||
           loopSensors.length > 0 ||
           voltSensors.length > 0 ||
-          industrialCtrls.length > 0) && (
+          fuelSensors.length > 0 ||
+          proxSensors.length > 0 ||
+          procSwitches.length > 0 ||
+          rockerSwitches.length > 0 ||
+          industrialCtrls.length > 0 ||
+          plcModules.length > 0) && (
           <div className="live-controls-box">
             <div className="sub-title">Ajustes en Vivo</div>
             {pots.map((pot) => {
@@ -273,9 +296,16 @@ export const RightSimPanel: React.FC<Props> = ({ simCtrl }) => {
               const unit = String(def?.fixedParams?.unit ?? '°C');
               const curMa = (frame?.componentCurrents[sensor.id] ?? 0) * 1000;
               const saturated = Boolean(frame?.visualStates[sensor.id]?.saturated ?? false);
-              const presets = [minVal, 0, 20, 100, maxVal].filter(
-                (v, idx, arr) => v >= minVal && v <= maxVal && arr.indexOf(v) === idx
-              );
+              const span = maxVal - minVal;
+              const stepVal = span <= 5 ? 0.05 : span <= 20 ? 0.2 : span >= 300 ? 5 : 1;
+              const roundPreset = (n: number) => Math.round(n * 100) / 100;
+              const presets = [
+                minVal,
+                roundPreset(minVal + span * 0.25),
+                roundPreset(minVal + span * 0.5),
+                roundPreset(minVal + span * 0.75),
+                maxVal,
+              ].filter((v, idx, arr) => v >= minVal && v <= maxVal && arr.indexOf(v) === idx);
               return (
                 <div className="slider-group sensor-live-card" key={sensor.id}>
                   <div className="slider-label">
@@ -283,14 +313,14 @@ export const RightSimPanel: React.FC<Props> = ({ simCtrl }) => {
                       {sensor.refDes} ({qtyLabel})
                     </span>
                     <strong>
-                      {val} {unit}
+                      {roundPreset(val)} {unit}
                     </strong>
                   </div>
                   <input
                     type="range"
                     min={minVal}
                     max={maxVal}
-                    step={1}
+                    step={stepVal}
                     value={val}
                     onChange={(e) =>
                       simCtrl.sendLiveState(sensor.id, { value: Number(e.target.value) })
@@ -306,13 +336,221 @@ export const RightSimPanel: React.FC<Props> = ({ simCtrl }) => {
                       <button
                         key={pv}
                         type="button"
-                        className={`preset-chip ${Math.abs(val - pv) < 0.5 ? 'active' : ''}`}
+                        className={`preset-chip ${Math.abs(val - pv) < stepVal ? 'active' : ''}`}
                         onClick={() => simCtrl.sendLiveState(sensor.id, { value: pv })}
                       >
                         {pv}
                         {unit}
                       </button>
                     ))}
+                  </div>
+                </div>
+              );
+            })}
+            {fuelSensors.map((sensor) => {
+              const val = Number(sensor.liveState?.value ?? sensor.params.value ?? 50);
+              const vOut = Number(frame?.visualStates[sensor.id]?.vOut ?? 0);
+              const powered = Boolean(frame?.visualStates[sensor.id]?.powered ?? false);
+              const fullClosed = Boolean(frame?.visualStates[sensor.id]?.fullClosed ?? false);
+              const presets = [0, 25, 50, 75, 100];
+              return (
+                <div className="slider-group sensor-live-card" key={sensor.id}>
+                  <div className="slider-label">
+                    <span>{sensor.refDes} (Combustible)</span>
+                    <strong>{Math.round(val)} %</strong>
+                  </div>
+                  <input
+                    type="range"
+                    min={0}
+                    max={100}
+                    step={1}
+                    value={val}
+                    onChange={(e) =>
+                      simCtrl.sendLiveState(sensor.id, { value: Number(e.target.value) })
+                    }
+                  />
+                  <div className="sensor-live-meta">
+                    <span className={powered ? 'sensor-ma' : 'sensor-ma warn'}>
+                      {powered ? `Pin 3: ${vOut.toFixed(2)} V · Pin 4: ${fullClosed ? '0V LLENO' : 'ABIERTO'}` : 'Sin +24 V en Pin 1'}
+                    </span>
+                  </div>
+                  <div className="sensor-presets">
+                    {presets.map((pv) => (
+                      <button
+                        key={pv}
+                        type="button"
+                        className={`preset-chip ${Math.abs(val - pv) < 1 ? 'active' : ''}`}
+                        onClick={() => simCtrl.sendLiveState(sensor.id, { value: pv })}
+                      >
+                        {pv}%
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              );
+            })}
+            {proxSensors.map((sensor) => {
+              const def = getDefinitionById(sensor.definitionId);
+              const active = Boolean(sensor.liveState?.active ?? sensor.params.active ?? false);
+              const powered = Boolean(frame?.visualStates[sensor.id]?.powered ?? false);
+              const vOut = Number(frame?.visualStates[sensor.id]?.vOut ?? 0);
+              const activeLbl = String(def?.fixedParams?.activeLabel ?? 'ACTIVADO');
+              const idleLbl = String(def?.fixedParams?.idleLabel ?? 'REPOSO');
+              const outType = String(def?.fixedParams?.outputType ?? 'pnp_pushpull');
+              return (
+                <div className="slider-group sensor-live-card" key={sensor.id}>
+                  <div className="slider-label">
+                    <span>
+                      {sensor.refDes} ({def?.name})
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    className={`secondary-btn full-w ${active ? 'active' : ''}`}
+                    onClick={() => simCtrl.sendLiveState(sensor.id, { active: !active })}
+                  >
+                    {active ? activeLbl : idleLbl}
+                  </button>
+                  <div className="sensor-live-meta">
+                    <span className={powered ? 'sensor-ma' : 'sensor-ma warn'}>
+                      {!powered
+                        ? 'Sin alimentación 24 V'
+                        : outType === 'npn_open'
+                          ? active
+                            ? 'Salida S: 0 V (masa OK)'
+                            : 'Salida S: Circuito abierto'
+                          : outType === 'pnp_open'
+                            ? active
+                              ? `Salida: ${vOut.toFixed(1)} V (+24V OK)`
+                              : 'Salida: Circuito abierto'
+                            : `Salida Pin 4: ${vOut.toFixed(1)} V`}
+                    </span>
+                  </div>
+                </div>
+              );
+            })}
+            {procSwitches.map((sw) => {
+              const def = getDefinitionById(sw.definitionId);
+              const swMode = String(def?.fixedParams?.switchMode ?? 'binary');
+              const closed = Boolean(frame?.visualStates[sw.id]?.closed ?? false);
+              if (swMode === 'threshold') {
+                const minVal = Number(def?.fixedParams?.minVal ?? 0);
+                const maxVal = Number(def?.fixedParams?.maxVal ?? 100);
+                const unit = String(def?.fixedParams?.unit ?? '');
+                const qty = String(def?.fixedParams?.quantityLabel ?? 'Valor');
+                const val = Number(sw.liveState?.value ?? sw.params.value ?? 0);
+                const span = maxVal - minVal;
+                const stepVal = span <= 5 ? 0.05 : span <= 50 ? 0.5 : span >= 500 ? 10 : 1;
+                return (
+                  <div className="slider-group sensor-live-card" key={sw.id}>
+                    <div className="slider-label">
+                      <span>
+                        {sw.refDes} ({qty})
+                      </span>
+                      <strong>
+                        {Math.round(val * 100) / 100} {unit}
+                      </strong>
+                    </div>
+                    <input
+                      type="range"
+                      min={minVal}
+                      max={maxVal}
+                      step={stepVal}
+                      value={val}
+                      onChange={(e) =>
+                        simCtrl.sendLiveState(sw.id, { value: Number(e.target.value) })
+                      }
+                    />
+                    <div className="sensor-live-meta">
+                      <span className={closed ? 'sensor-ma' : 'sensor-ma warn'}>
+                        Contacto: {closed ? 'CERRADO' : 'ABIERTO'}
+                      </span>
+                    </div>
+                  </div>
+                );
+              }
+              const curClosed = Boolean(sw.liveState?.closed ?? sw.params.closed ?? false);
+              return (
+                <div className="slider-group sensor-live-card" key={sw.id}>
+                  <div className="slider-label">
+                    <span>
+                      {sw.refDes} ({def?.name})
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    className="secondary-btn full-w"
+                    onClick={() => simCtrl.sendLiveState(sw.id, { closed: !curClosed })}
+                  >
+                    {curClosed
+                      ? String(def?.fixedParams?.activeLabel ?? 'CERRADO')
+                      : String(def?.fixedParams?.idleLabel ?? 'ABIERTO')}
+                  </button>
+                </div>
+              );
+            })}
+            {rockerSwitches.map((rk) => {
+              const def = getDefinitionById(rk.definitionId);
+              const variant = String(def?.fixedParams?.rockerVariant ?? '1p_onoff');
+              const isTwoWay = variant === '2w_mom' || variant === 'wiper_dpdt';
+              const pos = Number(rk.liveState?.pos ?? rk.params.pos ?? 0);
+              const led1On = Boolean(frame?.visualStates[rk.id]?.led1On ?? false);
+              const led2On = Boolean(frame?.visualStates[rk.id]?.led2On ?? false);
+              return (
+                <div className="slider-group sensor-live-card" key={rk.id}>
+                  <div className="slider-label">
+                    <span>
+                      {rk.refDes} ({def?.name})
+                    </span>
+                  </div>
+                  <div className="sensor-presets">
+                    {isTwoWay ? (
+                      <>
+                        <button
+                          type="button"
+                          className={`preset-chip ${pos === -1 ? 'active' : ''}`}
+                          onClick={() => simCtrl.sendLiveState(rk.id, { pos: -1 })}
+                        >
+                          IZQ
+                        </button>
+                        <button
+                          type="button"
+                          className={`preset-chip ${pos === 0 ? 'active' : ''}`}
+                          onClick={() => simCtrl.sendLiveState(rk.id, { pos: 0 })}
+                        >
+                          CENTRO
+                        </button>
+                        <button
+                          type="button"
+                          className={`preset-chip ${pos === 1 ? 'active' : ''}`}
+                          onClick={() => simCtrl.sendLiveState(rk.id, { pos: 1 })}
+                        >
+                          DER
+                        </button>
+                      </>
+                    ) : (
+                      <>
+                        <button
+                          type="button"
+                          className={`preset-chip ${pos === 0 ? 'active' : ''}`}
+                          onClick={() => simCtrl.sendLiveState(rk.id, { pos: 0 })}
+                        >
+                          OFF
+                        </button>
+                        <button
+                          type="button"
+                          className={`preset-chip ${pos !== 0 ? 'active' : ''}`}
+                          onClick={() => simCtrl.sendLiveState(rk.id, { pos: 1 })}
+                        >
+                          ON
+                        </button>
+                      </>
+                    )}
+                  </div>
+                  <div className="sensor-live-meta">
+                    <span className="sensor-ma">
+                      LEDs: 7-8 {led1On ? 'ON' : 'OFF'} · 10-9 {led2On ? 'ON' : 'OFF'}
+                    </span>
                   </div>
                 </div>
               );
@@ -372,6 +610,7 @@ export const RightSimPanel: React.FC<Props> = ({ simCtrl }) => {
             })}
             {industrialCtrls.map((ctrl) => {
               const def = getDefinitionById(ctrl.definitionId);
+              const layout = getControllerLayout(ctrl.params);
               const vs = frame?.visualStates[ctrl.id];
               const src = String(
                 ctrl.liveState?.controlSource ?? ctrl.params.controlSource ?? 'ai_ma'
@@ -398,18 +637,24 @@ export const RightSimPanel: React.FC<Props> = ({ simCtrl }) => {
                     </strong>
                   </div>
                   <div className="param-select-group">
-                    <label>Fuente de mando:</label>
+                    <label>Fuente de mando ({layout.inputs.length} IN · {layout.outputs.length} OUT):</label>
                     <select
                       value={src}
                       onChange={(e) =>
                         simCtrl.sendLiveState(ctrl.id, { controlSource: e.target.value })
                       }
                     >
-                      <option value="ai_ma">4–20 mA (AI_mA)</option>
-                      <option value="ai_v">0,2–4,8 V (AI_V)</option>
-                      <option value="in_pwm">Entrada PWM (IN_PWM)</option>
-                      <option value="in_freq">Frecuencia Hz (IN_FRQ)</option>
+                      <option value="ai_ma">4–20 mA (1ra entrada mA)</option>
+                      <option value="ai_v">0,2–4,8 V (1ra entrada V)</option>
+                      <option value="in_pwm">Entrada PWM</option>
+                      <option value="in_freq">Frecuencia Hz</option>
                       <option value="manual">Consigna manual</option>
+                      {layout.inputs.length > 4 &&
+                        layout.inputs.map((inp) => (
+                          <option key={inp.id} value={inp.id}>
+                            Canal: {inp.label}
+                          </option>
+                        ))}
                     </select>
                   </div>
                   {src === 'manual' && (
@@ -441,6 +686,73 @@ export const RightSimPanel: React.FC<Props> = ({ simCtrl }) => {
                     <span className="ctrl-pwm-val">
                       PWM_P: {Math.round(propMeasMa)} mA ({Math.round(propDuty * 100)}%)
                     </span>
+                  </div>
+                </div>
+              );
+            })}
+            {plcModules.map((plc) => {
+              const def = getDefinitionById(plc.definitionId);
+              const layout = getPlcLayout(plc.params, def?.fixedParams);
+              const vs = frame?.visualStates[plc.id];
+              const powered = Boolean(vs?.powered ?? false);
+              const cpuRun =
+                vs?.cpuRun !== undefined
+                  ? Boolean(vs.cpuRun)
+                  : Boolean(plc.liveState?.cpuRun ?? plc.params.cpuRun ?? true);
+              const sf = Boolean(vs?.sf ?? false);
+              const bf = Boolean(vs?.bf ?? false);
+              const execMode = String(vs?.execMode ?? plc.params.execMode ?? 'web_ladder');
+              const scanCount = Number(vs?.scanCount ?? 0);
+              return (
+                <div className="slider-group sensor-live-card" key={plc.id}>
+                  <div className="slider-label">
+                    <span>
+                      {plc.refDes} ({def?.name})
+                    </span>
+                    <strong
+                      className={
+                        powered && cpuRun && !sf && !bf ? 'sensor-ma' : 'sensor-ma warn'
+                      }
+                    >
+                      {!powered
+                        ? 'SIN 24V'
+                        : sf
+                          ? 'SF FALLA'
+                          : bf
+                            ? 'BF OFFLINE'
+                            : cpuRun
+                              ? `RUN #${scanCount}`
+                              : 'STOP'}
+                    </strong>
+                  </div>
+                  <div className="ctrl-telemetry-grid">
+                    <span>
+                      Modo:{' '}
+                      {execMode === 'online_bridge'
+                        ? 'Online S7'
+                        : execMode === 'web_scl'
+                          ? 'SCL'
+                          : 'Ladder'}
+                    </span>
+                    <span>
+                      E/S: {layout.inputs.length} IN · {layout.outputs.length} OUT
+                    </span>
+                  </div>
+                  <div className="plc-live-card-btns">
+                    <button
+                      type="button"
+                      className="secondary-btn"
+                      onClick={() => simCtrl.sendLiveState(plc.id, { cpuRun: !cpuRun })}
+                    >
+                      {cpuRun ? 'STOP' : 'RUN'}
+                    </button>
+                    <button
+                      type="button"
+                      className="primary-btn"
+                      onClick={() => setPlcIdeCompId(plc.id)}
+                    >
+                      IDE PLC / Online
+                    </button>
                   </div>
                 </div>
               );

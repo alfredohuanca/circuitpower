@@ -3,6 +3,11 @@
  * Análisis Nodal Modificado (MNA) + Integración Trapezoidal / Backward Euler + Newton-Raphson + Digital.
  */
 
+import { getControllerLayout } from '../core/controllerLayout';
+import { siemensCountsToMa, siemensCountsToVolts } from '../plc/analog';
+import { getPlcLayout, normalizePlcAddress } from '../plc/layout';
+import { buildPlcVisualSnapshot, createInitialPlcState, stepPlcModular } from '../plc/runtime';
+import type { PlcExecutionMode, PlcRuntimeState } from '../plc/types';
 import { extractNetlist, type NetlistResult } from '../core/netlist';
 import type {
   ComponentDefinition,
@@ -18,9 +23,14 @@ import type {
 import {
   createInitialControllerState,
   evalAnalogVoltageSensor,
+  evalDcDcConverter,
+  evalDigitalSensor3W,
+  evalFuelLevel010V,
   evalLoopTransmitter420,
+  evalThresholdSwitch2W,
   stepIndustrialController,
   type ControllerControlSource,
+  type DigitalSensor3WOutputType,
   type IndustrialControllerState,
 } from '../models/industrial';
 import { evalDiode, evalIGBT, evalMosfetChannel } from '../models/semiconductors';
@@ -48,10 +58,22 @@ interface RuntimeState {
   relayClosed: boolean;
   // Fusible quemado
   blown: boolean;
-  // Válvulas y controladores industriales
+  // Válvulas, interruptores de proceso y controladores industriales
   spoolPos: number;
   iFilt: number;
+  swClosed: boolean;
+  swInit: boolean;
   ctrl?: IndustrialControllerState;
+  plc?: PlcRuntimeState;
+  // Instrumentos virtuales (True-RMS, frecuencímetro, vatímetro)
+  rmsSq: number;
+  pAvg: number;
+  freqHz: number;
+  duty: number;
+  mPrevHigh: boolean;
+  mHighTime: number;
+  mCycleTime: number;
+  mTimeSinceEdge: number;
 }
 
 interface CompiledElement {
@@ -213,10 +235,24 @@ export class CircuitSimulator {
           blown: false,
           spoolPos: 0,
           iFilt: 0,
+          swClosed: false,
+          swInit: false,
           ctrl:
             def.modelType === 'industrial_controller'
               ? createInitialControllerState()
               : undefined,
+          plc:
+            def.modelType === 'plc_modular'
+              ? createInitialPlcState()
+              : undefined,
+          rmsSq: 0,
+          pAvg: 0,
+          freqHz: 0,
+          duty: 0,
+          mPrevHigh: false,
+          mHighTime: 0,
+          mCycleTime: 0,
+          mTimeSinceEdge: 0,
         },
       });
     }
@@ -262,13 +298,35 @@ export class CircuitSimulator {
         blown: false,
         spoolPos: 0,
         iFilt: 0,
+        swClosed: false,
+        swInit: false,
         ctrl:
           el.def.modelType === 'industrial_controller'
             ? createInitialControllerState()
             : undefined,
+        plc:
+          el.def.modelType === 'plc_modular'
+            ? createInitialPlcState()
+            : undefined,
+        rmsSq: 0,
+        pAvg: 0,
+        freqHz: 0,
+        duty: 0,
+        mPrevHigh: false,
+        mHighTime: 0,
+        mCycleTime: 0,
+        mTimeSinceEdge: 0,
       };
     }
     for (const adapter of this.cosimAdapters) adapter.reset();
+  }
+
+  private getNumParam(el: CompiledElement, key: string, fallback: number): number {
+    const raw = el.comp.params[key];
+    if (raw !== undefined && Number.isFinite(Number(raw))) return Number(raw);
+    const defVal = el.def.params.find((d) => d.key === key)?.defaultValue;
+    if (defVal !== undefined && Number.isFinite(Number(defVal))) return Number(defVal);
+    return fallback;
   }
 
   private getNodeV(x: Float64Array, node: number): number {
@@ -352,7 +410,13 @@ export class CircuitSimulator {
         'comparator',
         'sensor_4_20ma',
         'sensor_volt',
+        'sensor_fuel_0_10v',
+        'sensor_prox_3w',
+        'rocker_switch',
+        'diode_dual',
+        'dcdc_converter',
         'industrial_controller',
+        'plc_modular',
       ].includes(e.def.modelType)
     );
 
@@ -582,15 +646,15 @@ export class CircuitSimulator {
         // Pines: 0 = Pin 1 (L+ / +24VDC), 1 = Pin 2 (OUT / L-, salida 4–20 mA)
         if (n.length < 2) return;
         const vLoop = this.getNodeV(x, n[0]) - this.getNodeV(x, n[1]);
-        const val = Number(live.value ?? p.value ?? 20);
+        const val = Number(live.value ?? this.getNumParam(el, 'value', 20));
         const stamp = evalLoopTransmitter420(
           vLoop,
           val,
-          Number(p.minVal ?? -50),
-          Number(p.maxVal ?? 150),
-          Number(p.iMin ?? 0.004),
-          Number(p.iMax ?? 0.02),
-          Number(p.vDrop ?? 8.0)
+          this.getNumParam(el, 'minVal', -50),
+          this.getNumParam(el, 'maxVal', 150),
+          this.getNumParam(el, 'iMin', 0.004),
+          this.getNumParam(el, 'iMax', 0.02),
+          this.getNumParam(el, 'vDrop', 8.0)
         );
         mna.stampConductance(n[0], n[1], stamp.gEq);
         mna.stampCurrent(n[0], n[1], stamp.iEq);
@@ -615,51 +679,236 @@ export class CircuitSimulator {
         mna.stampCurrent(n[2], n[1], res.iEq);
         break;
       }
+      case 'sensor_fuel_0_10v': {
+        // Pines: 0=Pin1 (+24V), 1=Pin2 (0V), 2=Pin3 (0-10V), 3=Pin4 (FULL 0V)
+        if (n.length < 4) return;
+        mna.stampResistor(n[0], n[1], 1000);
+        const vSup = this.getNodeV(x, n[0]) - this.getNodeV(x, n[1]);
+        const levelPct = Number(live.value ?? p.value ?? 50);
+        const res = evalFuelLevel010V(
+          vSup,
+          levelPct,
+          Number(p.vEmpty ?? 1.0),
+          Number(p.vFull ?? 10.0),
+          Number(p.vMinSupply ?? 12.0),
+          Number(p.fullThreshold ?? 95),
+          Number(p.rOut ?? 100)
+        );
+        mna.stampConductance(n[2], n[1], res.gOut);
+        mna.stampCurrent(n[1], n[2], res.iEq);
+        mna.stampResistor(n[3], n[1], res.fullContactClosed ? 2.0 : 1e8);
+        break;
+      }
+      case 'sensor_prox_3w': {
+        // Pines: 0=+24V, 1=0V, 2=OUT
+        if (n.length < 3) return;
+        mna.stampResistor(n[0], n[1], 2400);
+        const vSup = this.getNodeV(x, n[0]) - this.getNodeV(x, n[1]);
+        const active = Boolean(live.active ?? p.active ?? false);
+        const outType = String(el.def.fixedParams?.outputType ?? 'pnp_pushpull') as DigitalSensor3WOutputType;
+        const res = evalDigitalSensor3W(vSup, active, outType, Number(p.vMinSupply ?? 10));
+        mna.stampResistor(n[0], n[2], res.rToPos);
+        mna.stampResistor(n[2], n[1], res.rToNeg);
+        break;
+      }
+      case 'sensor_switch_2w': {
+        // Pines: 0=Pin1, 1=Pin2
+        if (n.length < 2) return;
+        const swMode = String(el.def.fixedParams?.switchMode ?? 'binary');
+        let closed = false;
+        if (swMode === 'threshold') {
+          closed = evalThresholdSwitch2W(
+            el.state.swClosed,
+            el.state.swInit,
+            Number(live.value ?? p.value ?? 0),
+            Number(p.closeAt ?? 92),
+            Number(p.openAt ?? 87),
+            Boolean(el.def.fixedParams?.normallyClosed ?? false)
+          );
+        } else {
+          closed = Boolean(live.closed ?? p.closed ?? false);
+        }
+        mna.stampResistor(n[0], n[1], closed ? Number(p.rOn ?? 0.05) : 1e8);
+        break;
+      }
+      case 'rocker_switch': {
+        const variant = String(el.def.fixedParams?.rockerVariant ?? '1p_onoff');
+        const pos = Number(live.pos ?? p.pos ?? 0);
+        const stampLed = (aIdx: number, kIdx: number) => {
+          if (n[aIdx] === undefined || n[kIdx] === undefined) return;
+          const vd = this.getNodeV(x, n[aIdx]) - this.getNodeV(x, n[kIdx]);
+          const led = evalDiode(vd, 2.0, 1800);
+          mna.stampConductance(n[aIdx], n[kIdx], led.gEq);
+          mna.stampCurrent(n[aIdx], n[kIdx], led.iEq);
+        };
+        if (variant === '1p_mom' || variant === '1p_onoff') {
+          if (n.length < 6) return;
+          mna.stampResistor(n[0], n[1], pos !== 0 ? 0.05 : 1e8);
+          stampLed(2, 3);
+          stampLed(4, 5);
+        } else if (variant === '2w_mom') {
+          if (n.length < 7) return;
+          mna.stampResistor(n[0], n[1], pos === -1 ? 0.05 : 1e8);
+          mna.stampResistor(n[1], n[2], pos === 1 ? 0.05 : 1e8);
+          stampLed(3, 4);
+          stampLed(5, 6);
+        } else if (variant === '2p_onoff') {
+          if (n.length < 8) return;
+          mna.stampResistor(n[0], n[1], pos !== 0 ? 0.05 : 1e8);
+          mna.stampResistor(n[2], n[3], pos !== 0 ? 0.05 : 1e8);
+          stampLed(4, 5);
+          stampLed(6, 7);
+        } else if (variant === 'wiper_dpdt') {
+          if (n.length < 10) return;
+          mna.stampResistor(n[0], n[1], pos === 1 ? 0.05 : 1e8);
+          mna.stampResistor(n[1], n[2], pos === -1 ? 0.05 : 1e8);
+          mna.stampResistor(n[3], n[4], pos === 1 ? 0.05 : 1e8);
+          mna.stampResistor(n[4], n[5], pos === -1 ? 0.05 : 1e8);
+          stampLed(6, 7);
+          stampLed(8, 9);
+        }
+        break;
+      }
+      case 'dcdc_converter': {
+        // Pines: 0=24V+, 1=24V-, 2=12V+, 3=12V-
+        if (n.length < 4) return;
+        const vIn = this.getNodeV(x, n[0]) - this.getNodeV(x, n[1]);
+        const res = evalDcDcConverter(
+          vIn,
+          this.getNumParam(el, 'vOut', 12),
+          this.getNumParam(el, 'vMinIn', 18),
+          this.getNumParam(el, 'rOut', 0.02)
+        );
+        mna.stampResistor(n[0], n[1], 1000);
+        if (res.active && el.state.iPrev > 0) {
+          const iInLoad = (el.state.iPrev * res.vTarget) / (0.85 * Math.max(12, vIn));
+          mna.stampCurrent(n[0], n[1], iInLoad);
+        }
+        mna.stampConductance(n[2], n[3], res.gOut);
+        mna.stampCurrent(n[3], n[2], res.iEq);
+        mna.stampResistor(n[1], n[3], 1e5);
+        break;
+      }
       case 'industrial_controller': {
-        // Pines: 0=V+, 1=GND, 2=AI_mA, 3=AI_V, 4=IN_PWM, 5=IN_FRQ, 6=VREF, 7=DO_ON, 8=PWM_P
-        if (n.length < 9 || !el.state.ctrl) return;
+        // Pines: 0=V+, 1=GND, 2..=entradas dinámicas, siguientes=salidas dinámicas
+        if (n.length < 2 || !el.state.ctrl) return;
         const ctrl = el.state.ctrl;
+        const layout = getControllerLayout(p);
         mna.stampResistor(n[0], n[1], 240);
-        mna.stampResistor(n[2], n[1], Math.max(10, Number(p.rShunt ?? 250)));
-        mna.stampResistor(n[3], n[1], 1e5);
-        mna.stampResistor(n[4], n[1], 1e4);
-        mna.stampResistor(n[5], n[1], 1e4);
+
+        const rShunt = Math.max(10, Number(p.rShunt ?? 250));
+        for (let i = 0; i < layout.inputs.length; i++) {
+          const pinNode = n[2 + i];
+          if (pinNode === undefined) continue;
+          const ch = layout.inputs[i];
+          if (ch.kind === 'ai_ma') mna.stampResistor(pinNode, n[1], rShunt);
+          else if (ch.kind === 'ai_v') mna.stampResistor(pinNode, n[1], 1e5);
+          else mna.stampResistor(pinNode, n[1], 1e4);
+        }
 
         const vSupNow = this.getNodeV(x, n[0]) - this.getNodeV(x, n[1]);
         const vMinSup = Number(p.vMinSupply ?? 9.0);
-        if (vSupNow >= vMinSup) {
-          const vRef = Number(p.vRef ?? 5.0);
-          const gRef = 0.1; // 10 Ω impedancia de salida regulada
-          mna.stampConductance(n[6], n[1], gRef);
-          mna.stampCurrent(n[1], n[6], gRef * vRef);
-        } else {
-          mna.stampResistor(n[6], n[1], 1e4);
-        }
-
-        // Salida digital ON/OFF high-side (DO_ON)
-        if (ctrl.powered && ctrl.doActive) {
-          mna.stampResistor(n[0], n[7], 0.25);
-          mna.stampResistor(n[7], n[1], 1e5);
-        } else {
-          mna.stampResistor(n[0], n[7], 1e6);
-          mna.stampResistor(n[7], n[1], 1e4);
-        }
-
-        // Salida PWM proporcional con freewheeling interno (PWM_P)
+        const vRef = Number(p.vRef ?? 5.0);
         const pwmFreq = Math.max(20, Number(p.pwmFreq ?? 150));
         const phase = (((t * pwmFreq) % 1) + 1) % 1;
-        if (ctrl.powered && ctrl.propDuty > 0.005) {
-          if (phase < ctrl.propDuty) {
-            mna.stampResistor(n[0], n[8], 0.25);
-            mna.stampResistor(n[8], n[1], 1e6);
-          } else {
-            // Diodo/FET de recirculación a GND para mantener corriente suave en bobina inductiva
-            mna.stampResistor(n[0], n[8], 1e6);
-            mna.stampResistor(n[8], n[1], 0.3);
+
+        const outBase = 2 + layout.inputs.length;
+        for (let i = 0; i < layout.outputs.length; i++) {
+          const pinNode = n[outBase + i];
+          if (pinNode === undefined) continue;
+          const ch = layout.outputs[i];
+          if (ch.kind === 'vref') {
+            if (vSupNow >= vMinSup) {
+              const gRef = 0.1;
+              mna.stampConductance(pinNode, n[1], gRef);
+              mna.stampCurrent(n[1], pinNode, gRef * vRef);
+            } else {
+              mna.stampResistor(pinNode, n[1], 1e4);
+            }
+          } else if (ch.kind === 'do_onoff') {
+            const active = ctrl.powered && Boolean(ctrl.doStates[ch.id]);
+            if (active) {
+              mna.stampResistor(n[0], pinNode, 0.25);
+              mna.stampResistor(pinNode, n[1], 1e5);
+            } else {
+              mna.stampResistor(n[0], pinNode, 1e6);
+              mna.stampResistor(pinNode, n[1], 1e4);
+            }
+          } else if (ch.kind === 'pwm_prop') {
+            const duty = ctrl.propStates[ch.id]?.duty ?? 0;
+            if (ctrl.powered && duty > 0.005) {
+              if (phase < duty) {
+                mna.stampResistor(n[0], pinNode, 0.25);
+                mna.stampResistor(pinNode, n[1], 1e6);
+              } else {
+                mna.stampResistor(n[0], pinNode, 1e6);
+                mna.stampResistor(pinNode, n[1], 0.3);
+              }
+            } else {
+              mna.stampResistor(n[0], pinNode, 1e6);
+              mna.stampResistor(pinNode, n[1], 1e4);
+            }
           }
-        } else {
-          mna.stampResistor(n[0], n[8], 1e6);
-          mna.stampResistor(n[8], n[1], 1e4);
+        }
+        break;
+      }
+      case 'plc_modular': {
+        if (n.length < 2 || !el.state.plc) return;
+        const plc = el.state.plc;
+        const layout = getPlcLayout(p, el.def.fixedParams);
+        mna.stampResistor(n[0], n[1], 120);
+
+        const rShunt = Math.max(10, Number(p.rShunt ?? 250));
+        for (let i = 0; i < layout.inputs.length; i++) {
+          const pinNode = n[2 + i];
+          if (pinNode === undefined) continue;
+          const ch = layout.inputs[i];
+          if (ch.kind === 'ai_4_20ma') mna.stampResistor(pinNode, n[1], rShunt);
+          else if (ch.kind === 'ai_0_10v') mna.stampResistor(pinNode, n[1], 1e5);
+          else mna.stampResistor(pinNode, n[1], 4700);
+        }
+
+        const vSupNow = Math.max(0, this.getNodeV(x, n[0]) - this.getNodeV(x, n[1]));
+        const outBase = 2 + layout.inputs.length;
+        for (let i = 0; i < layout.outputs.length; i++) {
+          const pinNode = n[outBase + i];
+          if (pinNode === undefined) continue;
+          const ch = layout.outputs[i];
+          const addr = normalizePlcAddress(ch.address);
+          if (ch.kind === 'do_24v') {
+            const active = plc.powered && plc.cpuRun && Boolean(plc.mem.Q[addr]);
+            if (active) {
+              mna.stampResistor(n[0], pinNode, 0.25);
+              mna.stampResistor(pinNode, n[1], 1e5);
+            } else {
+              mna.stampResistor(n[0], pinNode, 1e6);
+              mna.stampResistor(pinNode, n[1], 1e4);
+            }
+          } else if (ch.kind === 'ao_0_10v') {
+            if (plc.powered && plc.cpuRun) {
+              const vOut = siemensCountsToVolts(plc.mem.QW[addr] ?? 0);
+              const gOut = 0.1;
+              mna.stampConductance(pinNode, n[1], gOut);
+              mna.stampCurrent(n[1], pinNode, gOut * vOut);
+            } else {
+              mna.stampResistor(pinNode, n[1], 1e4);
+            }
+          } else if (ch.kind === 'ao_4_20ma') {
+            if (plc.powered && plc.cpuRun) {
+              const iTarget = siemensCountsToMa(plc.mem.QW[addr] ?? 0) / 1000;
+              const vPin = this.getNodeV(x, pinNode) - this.getNodeV(x, n[1]);
+              const vMaxComp = Math.max(2, vSupNow - 2.0);
+              if (vPin < vMaxComp) {
+                mna.stampCurrent(n[0], pinNode, iTarget);
+                mna.stampResistor(pinNode, n[1], 1e5);
+              } else {
+                mna.stampConductance(pinNode, n[1], 0.05);
+                mna.stampCurrent(n[1], pinNode, 0.05 * vMaxComp);
+              }
+            } else {
+              mna.stampResistor(pinNode, n[1], 1e4);
+            }
+          }
         }
         break;
       }
@@ -700,6 +949,19 @@ export class CircuitSimulator {
         );
         mna.stampConductance(n[0], n[1], stamp.gEq);
         mna.stampCurrent(n[0], n[1], stamp.iEq);
+        break;
+      }
+      case 'diode_dual': {
+        // Pines: 0=A1, 1=K1, 2=A2, 3=K2
+        if (n.length < 4) return;
+        const vf = Number(p.vf ?? 0.64);
+        const rs = Number(p.rs ?? 0.05);
+        const d1 = evalDiode(this.getNodeV(x, n[0]) - this.getNodeV(x, n[1]), vf, rs);
+        mna.stampConductance(n[0], n[1], d1.gEq);
+        mna.stampCurrent(n[0], n[1], d1.iEq);
+        const d2 = evalDiode(this.getNodeV(x, n[2]) - this.getNodeV(x, n[3]), vf, rs);
+        mna.stampConductance(n[2], n[3], d2.gEq);
+        mna.stampCurrent(n[2], n[3], d2.iEq);
         break;
       }
       case 'bridge_rectifier': {
@@ -970,6 +1232,23 @@ export class CircuitSimulator {
         mna.stampResistor(n[2], n[4], el.state.relayClosed ? 1e8 : 0.02);
         break;
       }
+      case 'relay_dpdt': {
+        // 0=A1, 1=A2, 2=11, 3=14, 4=12, 5=21, 6=24, 7=22
+        if (n.length < 8) return;
+        mna.stampResistor(n[0], n[1], Number(p.coilR ?? 600));
+        mna.stampResistor(n[2], n[3], el.state.relayClosed ? 0.02 : 1e8);
+        mna.stampResistor(n[2], n[4], el.state.relayClosed ? 1e8 : 0.02);
+        mna.stampResistor(n[5], n[6], el.state.relayClosed ? 0.02 : 1e8);
+        mna.stampResistor(n[5], n[7], el.state.relayClosed ? 1e8 : 0.02);
+        break;
+      }
+      case 'relay_spst': {
+        // 0=A1, 1=A2, 2=1, 3=2
+        if (n.length < 4) return;
+        mna.stampResistor(n[0], n[1], Number(p.coilR ?? 80));
+        mna.stampResistor(n[2], n[3], el.state.relayClosed ? Number(p.rOn ?? 0.005) : 1e8);
+        break;
+      }
       case 'contactor': {
         // 0=A1, 1=A2, 2=L1, 3=T1, 4=L2, 5=T2, 6=L3, 7=T3
         if (n.length < 8) return;
@@ -1067,12 +1346,55 @@ export class CircuitSimulator {
         break;
       }
       case 'voltmeter':
-      case 'wattmeter':
+      case 'voltmeter_ac':
+      case 'freq_counter':
         if (n.length >= 2) mna.stampResistor(n[0], n[1], 1e7);
         break;
       case 'ammeter':
+      case 'ammeter_ac':
       case 'probe_i':
         if (n.length >= 2) mna.stampResistor(n[0], n[1], 0.001);
+        break;
+      case 'wattmeter':
+        if (n.length >= 4) {
+          mna.stampResistor(n[0], n[1], 0.001); // Bobina corriente I+ -> I-
+          mna.stampResistor(n[2], n[3], 1e7); // Bobina voltaje V+ -> V-
+        } else if (n.length >= 2) {
+          mna.stampResistor(n[0], n[1], 1e7);
+        }
+        break;
+      case 'ohmmeter':
+        if (n.length >= 2) {
+          // Fuente de prueba realista de baja tensión: Voc = 2.5 V, Isc = testCurrent (1 mA -> Rref = 2.5 kΩ)
+          const iTest = Math.max(1e-6, Number(p.testCurrent ?? 0.001));
+          const rRef = 2.5 / iTest;
+          mna.stampResistor(n[0], n[1], rRef);
+          mna.stampCurrent(n[1], n[0], iTest);
+        }
+        break;
+      case 'multimeter':
+        if (n.length >= 2) {
+          const mode = String(p.mode ?? 'v_dc');
+          if (mode === 'i_dc' || mode === 'i_ac') {
+            mna.stampResistor(n[0], n[1], 0.001);
+          } else if (mode === 'ohm') {
+            mna.stampResistor(n[0], n[1], 2500);
+            mna.stampCurrent(n[1], n[0], 0.001);
+          } else {
+            mna.stampResistor(n[0], n[1], 1e7);
+          }
+        }
+        break;
+      case 'oscilloscope':
+        if (n.length >= 3) {
+          mna.stampResistor(n[0], n[2], 1e7);
+          mna.stampResistor(n[1], n[2], 1e7);
+        }
+        break;
+      case 'logic_analyzer':
+        for (let k = 0; k < n.length; k++) {
+          mna.stampResistor(n[k], 0, 1e7);
+        }
         break;
       default:
         break;
@@ -1136,34 +1458,45 @@ export class CircuitSimulator {
           break;
         }
         case 'industrial_controller': {
-          if (n.length < 9 || !el.state.ctrl) break;
+          if (n.length < 2 || !el.state.ctrl) break;
           const live = el.comp.liveState ?? {};
+          const layout = getControllerLayout(p);
           const v0 = this.getNodeV(x, n[0]);
           const v1 = this.getNodeV(x, n[1]);
-          const v2 = this.getNodeV(x, n[2]);
-          const v3 = this.getNodeV(x, n[3]);
-          const v4 = this.getNodeV(x, n[4]);
-          const v5 = this.getNodeV(x, n[5]);
-          const v8 = this.getNodeV(x, n[8]);
+
+          const inputVoltages: Record<string, number> = {};
+          for (let i = 0; i < layout.inputs.length; i++) {
+            const pinNode = n[2 + i];
+            inputVoltages[layout.inputs[i].id] =
+              pinNode !== undefined ? this.getNodeV(x, pinNode) - v1 : 0;
+          }
 
           const pwmFreq = Math.max(20, Number(p.pwmFreq ?? 150));
           const tNext = this.time + dt;
           const phase = (((tNext * pwmFreq) % 1) + 1) % 1;
-          const propActive = el.state.ctrl.powered && el.state.ctrl.propDuty > 0.005;
-          const highOn = propActive && phase < el.state.ctrl.propDuty;
-          const iLoadOut = highOn
-            ? (v0 - v8) / 0.25
-            : propActive
-              ? (v1 - v8) / 0.3
-              : (v1 - v8) / 1e4;
+
+          const propLoadCurrents: Record<string, number> = {};
+          const outBase = 2 + layout.inputs.length;
+          for (let i = 0; i < layout.outputs.length; i++) {
+            const ch = layout.outputs[i];
+            if (ch.kind !== 'pwm_prop') continue;
+            const pinNode = n[outBase + i];
+            const vOut = pinNode !== undefined ? this.getNodeV(x, pinNode) : v1;
+            const duty = el.state.ctrl.propStates[ch.id]?.duty ?? 0;
+            const propActive = el.state.ctrl.powered && duty > 0.005;
+            const highOn = propActive && phase < duty;
+            propLoadCurrents[ch.id] = highOn
+              ? (v0 - vOut) / 0.25
+              : propActive
+                ? (v1 - vOut) / 0.3
+                : (v1 - vOut) / 1e4;
+          }
 
           stepIndustrialController(el.state.ctrl, {
+            channels: layout.channels,
             vSup: v0 - v1,
-            vAiMa: v2 - v1,
-            vAiV: v3 - v1,
-            vInPwm: v4 - v1,
-            vInFreq: v5 - v1,
-            iLoadOut,
+            inputVoltages,
+            propLoadCurrents,
             t: tNext,
             dt,
             controlSource: String(
@@ -1184,6 +1517,51 @@ export class CircuitSimulator {
             iMaxProp: Number(p.iMaxProp ?? 1.2),
             ditherFreq: Number(p.ditherFreq ?? 100),
             ditherAmp: Number(p.ditherAmp ?? 0.035),
+          });
+          break;
+        }
+        case 'plc_modular': {
+          if (n.length < 2 || !el.state.plc) break;
+          const live = el.comp.liveState ?? {};
+          const layout = getPlcLayout(p, el.def.fixedParams);
+          const v0 = this.getNodeV(x, n[0]);
+          const v1 = this.getNodeV(x, n[1]);
+          const inputVoltages: Record<string, number> = {};
+          for (let i = 0; i < layout.inputs.length; i++) {
+            const pinNode = n[2 + i];
+            inputVoltages[layout.inputs[i].id] =
+              pinNode !== undefined ? this.getNodeV(x, pinNode) - v1 : 0;
+          }
+          const execMode = String(
+            live.execMode ?? p.execMode ?? 'web_ladder'
+          ) as PlcExecutionMode;
+          const cpuRunParam =
+            live.cpuRun !== undefined
+              ? Boolean(live.cpuRun)
+              : p.cpuRun !== undefined
+                ? Boolean(p.cpuRun)
+                : true;
+          stepPlcModular(el.state.plc, {
+            channels: layout.channels,
+            vSup: v0 - v1,
+            vMinSupply: Number(p.vMinSupply ?? 18.0),
+            rShunt: Number(p.rShunt ?? 250),
+            inputVoltages,
+            dt,
+            scanTimeMs: Number(p.scanTimeMs ?? 10),
+            execMode,
+            cpuRunParam,
+            sclCode: String(live.plcScl ?? p.plcScl ?? ''),
+            ladderJson: String(live.plcLadder ?? p.plcLadder ?? ''),
+            tagsJson: String(live.plcTags ?? p.plcTags ?? ''),
+            extOutputsJson:
+              typeof live.extOutputsJson === 'string' ? live.extOutputsJson : undefined,
+            bridgeConnected: Boolean(live.bridgeConnected ?? false),
+            bridgeRun: live.bridgeRun !== undefined ? Boolean(live.bridgeRun) : undefined,
+            forcedBoolJson:
+              typeof live.forcedBoolJson === 'string' ? live.forcedBoolJson : undefined,
+            forcedNumJson:
+              typeof live.forcedNumJson === 'string' ? live.forcedNumJson : undefined,
           });
           break;
         }
@@ -1213,12 +1591,42 @@ export class CircuitSimulator {
           break;
         }
         case 'relay':
+        case 'relay_dpdt':
+        case 'relay_spst':
         case 'contactor': {
           if (n.length < 2) break;
           const vCoil = Math.abs(this.getNodeV(x, n[0]) - this.getNodeV(x, n[1]));
-          const vPull = Number(p.vPullIn ?? 8.5);
+          const vPull = Number(p.vPullIn ?? 14.0);
           if (vCoil >= vPull) el.state.relayClosed = true;
           else if (vCoil < vPull * 0.5) el.state.relayClosed = false;
+          break;
+        }
+        case 'sensor_switch_2w': {
+          if (String(el.def.fixedParams?.switchMode ?? 'binary') === 'threshold') {
+            const live = el.comp.liveState ?? {};
+            el.state.swClosed = evalThresholdSwitch2W(
+              el.state.swClosed,
+              el.state.swInit,
+              Number(live.value ?? p.value ?? 0),
+              Number(p.closeAt ?? 92),
+              Number(p.openAt ?? 87),
+              Boolean(el.def.fixedParams?.normallyClosed ?? false)
+            );
+            el.state.swInit = true;
+          }
+          break;
+        }
+        case 'dcdc_converter': {
+          if (n.length < 4) break;
+          const vIn = this.getNodeV(x, n[0]) - this.getNodeV(x, n[1]);
+          const vOut = this.getNodeV(x, n[2]) - this.getNodeV(x, n[3]);
+          const res = evalDcDcConverter(
+            vIn,
+            this.getNumParam(el, 'vOut', 12),
+            this.getNumParam(el, 'vMinIn', 18),
+            this.getNumParam(el, 'rOut', 0.02)
+          );
+          el.state.iPrev = Math.max(0, res.iEq - res.gOut * vOut);
           break;
         }
         case 'fuse': {
@@ -1285,6 +1693,62 @@ export class CircuitSimulator {
             el.state.count = (el.state.count + 1) % mod;
           }
           el.state.prevClk = clk;
+          break;
+        }
+        case 'voltmeter_ac':
+        case 'ammeter_ac':
+        case 'multimeter': {
+          if (n.length < 2) break;
+          const mode = type === 'multimeter' ? String(p.mode ?? 'v_dc') : type;
+          const alpha = Math.min(1, dt / 0.035);
+          const vDiff = this.getNodeV(x, n[0]) - this.getNodeV(x, n[1]);
+          if (mode === 'voltmeter_ac' || mode === 'v_ac') {
+            el.state.rmsSq += (vDiff * vDiff - el.state.rmsSq) * alpha;
+          } else if (mode === 'ammeter_ac' || mode === 'i_ac') {
+            const cur = vDiff / 0.001;
+            el.state.rmsSq += (cur * cur - el.state.rmsSq) * alpha;
+          }
+          break;
+        }
+        case 'wattmeter': {
+          if (n.length < 4) break;
+          const iBranch = (this.getNodeV(x, n[0]) - this.getNodeV(x, n[1])) / 0.001;
+          const vBranch = this.getNodeV(x, n[2]) - this.getNodeV(x, n[3]);
+          const alpha = Math.min(1, dt / 0.03);
+          el.state.pAvg += (vBranch * iBranch - el.state.pAvg) * alpha;
+          break;
+        }
+        case 'freq_counter':
+        case 'oscilloscope': {
+          const vSig =
+            type === 'oscilloscope'
+              ? n.length >= 3
+                ? this.getNodeV(x, n[0]) - this.getNodeV(x, n[2])
+                : 0
+              : n.length >= 2
+                ? this.getNodeV(x, n[0]) - this.getNodeV(x, n[1])
+                : 0;
+          const th = Number(p.threshold ?? (type === 'oscilloscope' ? 0.5 : 1.5));
+          const isHigh = el.state.mPrevHigh ? vSig >= th - 0.15 : vSig > th + 0.15;
+          el.state.mCycleTime += dt;
+          if (isHigh) el.state.mHighTime += dt;
+          el.state.mTimeSinceEdge += dt;
+          if (isHigh && !el.state.mPrevHigh) {
+            if (el.state.mCycleTime > 2 * dt) {
+              const rawF = 1.0 / el.state.mCycleTime;
+              el.state.freqHz = el.state.freqHz > 0 ? 0.65 * el.state.freqHz + 0.35 * rawF : rawF;
+              el.state.duty = Math.max(0, Math.min(1, el.state.mHighTime / el.state.mCycleTime));
+            }
+            el.state.mHighTime = 0;
+            el.state.mCycleTime = 0;
+            el.state.mTimeSinceEdge = 0;
+          } else if (!isHigh && el.state.mPrevHigh) {
+            el.state.mTimeSinceEdge = 0;
+          } else if (el.state.mTimeSinceEdge > 0.25) {
+            el.state.freqHz = 0;
+            el.state.duty = isHigh ? 1 : 0;
+          }
+          el.state.mPrevHigh = isHigh;
           break;
         }
         default:
@@ -1387,15 +1851,15 @@ export class CircuitSimulator {
         i = Number(prm.current ?? 0.01);
         break;
       case 'sensor_4_20ma': {
-        const val = Number(live.value ?? prm.value ?? 20);
+        const val = Number(live.value ?? this.getNumParam(el, 'value', 20));
         i = evalLoopTransmitter420(
           v,
           val,
-          Number(prm.minVal ?? -50),
-          Number(prm.maxVal ?? 150),
-          Number(prm.iMin ?? 0.004),
-          Number(prm.iMax ?? 0.02),
-          Number(prm.vDrop ?? 8.0)
+          this.getNumParam(el, 'minVal', -50),
+          this.getNumParam(el, 'maxVal', 150),
+          this.getNumParam(el, 'iMin', 0.004),
+          this.getNumParam(el, 'iMax', 0.02),
+          this.getNumParam(el, 'vDrop', 8.0)
         ).current;
         break;
       }
@@ -1419,10 +1883,115 @@ export class CircuitSimulator {
         }
         break;
       }
+      case 'sensor_fuel_0_10v': {
+        if (n.length >= 4) {
+          const vBase = this.getNodeV(x, n[1]);
+          const vSup = v0 - vBase;
+          const vOut = this.getNodeV(x, n[2]) - vBase;
+          const levelPct = Number(live.value ?? prm.value ?? 50);
+          const res = evalFuelLevel010V(
+            vSup,
+            levelPct,
+            Number(prm.vEmpty ?? 1.0),
+            Number(prm.vFull ?? 10.0),
+            Number(prm.vMinSupply ?? 12.0),
+            Number(prm.fullThreshold ?? 95),
+            Number(prm.rOut ?? 100)
+          );
+          v = vOut;
+          i = res.iEq - res.gOut * vOut;
+        }
+        break;
+      }
+      case 'sensor_prox_3w': {
+        if (n.length >= 3) {
+          const v2 = this.getNodeV(x, n[2]);
+          v = v2 - v1;
+          const vSup = v0 - v1;
+          const active = Boolean(live.active ?? prm.active ?? false);
+          const outType = String(el.def.fixedParams?.outputType ?? 'pnp_pushpull') as DigitalSensor3WOutputType;
+          const res = evalDigitalSensor3W(vSup, active, outType, Number(prm.vMinSupply ?? 10));
+          i = (v0 - v2) / res.rToPos - (v2 - v1) / res.rToNeg;
+        }
+        break;
+      }
+      case 'sensor_switch_2w': {
+        const swMode = String(el.def.fixedParams?.switchMode ?? 'binary');
+        const closed =
+          swMode === 'threshold'
+            ? evalThresholdSwitch2W(
+                el.state.swClosed,
+                el.state.swInit,
+                Number(live.value ?? prm.value ?? 0),
+                Number(prm.closeAt ?? 92),
+                Number(prm.openAt ?? 87),
+                Boolean(el.def.fixedParams?.normallyClosed ?? false)
+              )
+            : Boolean(live.closed ?? prm.closed ?? false);
+        i = closed ? v / Math.max(1e-4, Number(prm.rOn ?? 0.05)) : 0;
+        break;
+      }
+      case 'rocker_switch': {
+        const variant = String(el.def.fixedParams?.rockerVariant ?? '1p_onoff');
+        const pos = Number(live.pos ?? prm.pos ?? 0);
+        if (variant === '2w_mom' || variant === 'wiper_dpdt') {
+          if (n.length >= 3) {
+            const vC = this.getNodeV(x, n[1]);
+            if (pos === 1) {
+              v = v0 - vC;
+              i = v / 0.05;
+            } else if (pos === -1) {
+              v = vC - this.getNodeV(x, n[2]);
+              i = v / 0.05;
+            }
+          }
+        } else if (n.length >= 2) {
+          i = pos !== 0 ? v / 0.05 : 0;
+        }
+        break;
+      }
+      case 'relay':
+      case 'relay_dpdt':
+      case 'relay_spst':
+      case 'contactor': {
+        i = v / Math.max(1, Number(prm.coilR ?? 360));
+        break;
+      }
+      case 'diode_dual': {
+        const st1 = evalDiode(v, Number(prm.vf ?? 0.64), Number(prm.rs ?? 0.05));
+        i = st1.current;
+        break;
+      }
+      case 'dcdc_converter': {
+        if (n.length >= 4) {
+          const vIn = v0 - v1;
+          const vOut = this.getNodeV(x, n[2]) - this.getNodeV(x, n[3]);
+          const res = evalDcDcConverter(
+            vIn,
+            this.getNumParam(el, 'vOut', 12),
+            this.getNumParam(el, 'vMinIn', 18),
+            this.getNumParam(el, 'rOut', 0.02)
+          );
+          v = vOut;
+          i = res.iEq - res.gOut * vOut;
+        }
+        break;
+      }
       case 'industrial_controller': {
-        if (n.length >= 9 && el.state.ctrl) {
-          v = this.getNodeV(x, n[8]) - this.getNodeV(x, n[1]);
+        if (n.length >= 2 && el.state.ctrl) {
+          const layout = getControllerLayout(prm);
+          const outBase = 2 + layout.inputs.length;
+          const firstPropIdx = layout.outputs.findIndex((o) => o.kind === 'pwm_prop');
+          const pinIdx = firstPropIdx >= 0 ? outBase + firstPropIdx : n.length - 1;
+          v = (n[pinIdx] !== undefined ? this.getNodeV(x, n[pinIdx]) : 0) - this.getNodeV(x, n[1]);
           i = el.state.ctrl.propMeasMa / 1000;
+        }
+        break;
+      }
+      case 'plc_modular': {
+        if (n.length >= 2) {
+          v = this.getNodeV(x, n[0]) - this.getNodeV(x, n[1]);
+          i = v / 120;
         }
         break;
       }
@@ -1469,8 +2038,33 @@ export class CircuitSimulator {
         break;
       }
       case 'ammeter':
+      case 'ammeter_ac':
       case 'probe_i':
         i = v / 0.001;
+        break;
+      case 'wattmeter':
+        if (n.length >= 4) {
+          i = (this.getNodeV(x, n[0]) - this.getNodeV(x, n[1])) / 0.001;
+          v = this.getNodeV(x, n[2]) - this.getNodeV(x, n[3]);
+        }
+        break;
+      case 'ohmmeter': {
+        const iTest = Math.max(1e-6, Number(prm.testCurrent ?? 0.001));
+        const rRef = 2.5 / iTest;
+        i = iTest - v / rRef;
+        break;
+      }
+      case 'multimeter': {
+        const mode = String(prm.mode ?? 'v_dc');
+        if (mode === 'i_dc' || mode === 'i_ac') i = v / 0.001;
+        else if (mode === 'ohm') i = 0.001 - v / 2500;
+        break;
+      }
+      case 'oscilloscope':
+        if (n.length >= 3) {
+          v = this.getNodeV(x, n[0]) - this.getNodeV(x, n[2]);
+          i = this.getNodeV(x, n[1]) - this.getNodeV(x, n[2]);
+        }
         break;
       case 'fuse':
         i = el.state.blown ? 0 : v / Math.max(1e-4, Number(prm.resistance ?? 0.02));
@@ -1541,22 +2135,84 @@ export class CircuitSimulator {
       } else if (type === 'logic_probe') {
         const th = Number(el.comp.params.threshold ?? 2.5);
         visualStates[el.comp.id] = { logic: (pVs[0] ?? 0) >= th ? 1 : 0 };
-      } else if (type === 'relay' || type === 'contactor') {
+      } else if (type === 'relay' || type === 'relay_dpdt' || type === 'relay_spst' || type === 'contactor') {
         visualStates[el.comp.id] = { closed: el.state.relayClosed };
+      } else if (type === 'sensor_fuel_0_10v') {
+        const levelPct = Number(el.comp.liveState?.value ?? el.comp.params.value ?? 50);
+        const vSup = (pVs[0] ?? 0) - (pVs[1] ?? 0);
+        const fullThr = Number(el.comp.params.fullThreshold ?? 95);
+        const vMinSup = Number(el.comp.params.vMinSupply ?? 12);
+        const powered = vSup >= vMinSup;
+        visualStates[el.comp.id] = {
+          value: levelPct,
+          vOut: v,
+          powered,
+          fullClosed: powered && levelPct >= fullThr,
+        };
+      } else if (type === 'sensor_prox_3w') {
+        const active = Boolean(el.comp.liveState?.active ?? el.comp.params.active ?? false);
+        const vSup = (pVs[0] ?? 0) - (pVs[1] ?? 0);
+        const vMinSup = Number(el.comp.params.vMinSupply ?? 10);
+        const outType = String(el.def.fixedParams?.outputType ?? 'pnp_pushpull');
+        visualStates[el.comp.id] = {
+          active,
+          powered: vSup >= vMinSup,
+          vOut: v,
+          outputType: outType,
+        };
+      } else if (type === 'sensor_switch_2w') {
+        const val = Number(el.comp.liveState?.value ?? el.comp.params.value ?? 0);
+        const swMode = String(el.def.fixedParams?.switchMode ?? 'binary');
+        const closed =
+          swMode === 'threshold'
+            ? evalThresholdSwitch2W(
+                el.state.swClosed,
+                el.state.swInit,
+                val,
+                Number(el.comp.params.closeAt ?? 92),
+                Number(el.comp.params.openAt ?? 87),
+                Boolean(el.def.fixedParams?.normallyClosed ?? false)
+              )
+            : Boolean(el.comp.liveState?.closed ?? el.comp.params.closed ?? false);
+        visualStates[el.comp.id] = { closed, value: val };
+      } else if (type === 'rocker_switch') {
+        const variant = String(el.def.fixedParams?.rockerVariant ?? '1p_onoff');
+        const pos = Number(el.comp.liveState?.pos ?? el.comp.params.pos ?? 0);
+        let led1On = false;
+        let led2On = false;
+        if (variant === '1p_mom' || variant === '1p_onoff') {
+          led1On = (pVs[2] ?? 0) - (pVs[3] ?? 0) >= 3.0;
+          led2On = (pVs[4] ?? 0) - (pVs[5] ?? 0) >= 3.0;
+        } else if (variant === '2w_mom') {
+          led1On = (pVs[3] ?? 0) - (pVs[4] ?? 0) >= 3.0;
+          led2On = (pVs[5] ?? 0) - (pVs[6] ?? 0) >= 3.0;
+        } else if (variant === '2p_onoff') {
+          led1On = (pVs[4] ?? 0) - (pVs[5] ?? 0) >= 3.0;
+          led2On = (pVs[6] ?? 0) - (pVs[7] ?? 0) >= 3.0;
+        } else if (variant === 'wiper_dpdt') {
+          led1On = (pVs[6] ?? 0) - (pVs[7] ?? 0) >= 3.0;
+          led2On = (pVs[8] ?? 0) - (pVs[9] ?? 0) >= 3.0;
+        }
+        visualStates[el.comp.id] = { pos, led1On, led2On };
+      } else if (type === 'dcdc_converter') {
+        const vIn = (pVs[0] ?? 0) - (pVs[1] ?? 0);
+        const vOut = (pVs[2] ?? 0) - (pVs[3] ?? 0);
+        const active = vIn >= Number(el.comp.params.vMinIn ?? 18);
+        visualStates[el.comp.id] = { vIn, vOut, active, iOut: i };
       } else if (type === 'fuse') {
         visualStates[el.comp.id] = { blown: el.state.blown };
       } else if (type === 'counter_4bit') {
         visualStates[el.comp.id] = { count: el.state.count };
       } else if (type === 'sensor_4_20ma') {
-        const val = Number(el.comp.liveState?.value ?? el.comp.params.value ?? 20);
+        const val = Number(el.comp.liveState?.value ?? this.getNumParam(el, 'value', 20));
         const res = evalLoopTransmitter420(
           v,
           val,
-          Number(el.comp.params.minVal ?? -50),
-          Number(el.comp.params.maxVal ?? 150),
-          Number(el.comp.params.iMin ?? 0.004),
-          Number(el.comp.params.iMax ?? 0.02),
-          Number(el.comp.params.vDrop ?? 8.0)
+          this.getNumParam(el, 'minVal', -50),
+          this.getNumParam(el, 'maxVal', 150),
+          this.getNumParam(el, 'iMin', 0.004),
+          this.getNumParam(el, 'iMax', 0.02),
+          this.getNumParam(el, 'vDrop', 8.0)
         );
         visualStates[el.comp.id] = {
           value: val,
@@ -1586,7 +2242,7 @@ export class CircuitSimulator {
         const src = String(
           el.comp.liveState?.controlSource ?? el.comp.params.controlSource ?? 'ai_ma'
         );
-        visualStates[el.comp.id] = {
+        const vsObj: Record<string, number | boolean | string> = {
           powered: ctrl.powered,
           vSupply: ctrl.vSupply,
           aiMa: ctrl.aiMa,
@@ -1601,6 +2257,73 @@ export class CircuitSimulator {
           propTargetMa: ctrl.propTargetMa,
           propDuty: ctrl.propDuty,
           fault: ctrl.fault,
+        };
+        for (const [k, val] of Object.entries(ctrl.doStates)) {
+          vsObj[`do_${k}`] = val;
+        }
+        for (const [k, ps] of Object.entries(ctrl.propStates)) {
+          vsObj[`pwm_ma_${k}`] = ps.measMa;
+          vsObj[`pwm_duty_${k}`] = ps.duty;
+        }
+        for (const [k, val] of Object.entries(ctrl.inputValues)) {
+          vsObj[`in_${k}`] = val;
+        }
+        visualStates[el.comp.id] = vsObj;
+      } else if (type === 'plc_modular' && el.state.plc) {
+        const layout = getPlcLayout(el.comp.params, el.def.fixedParams);
+        const live = el.comp.liveState ?? {};
+        const execMode = String(
+          live.execMode ?? el.comp.params.execMode ?? 'web_ladder'
+        ) as PlcExecutionMode;
+        visualStates[el.comp.id] = buildPlcVisualSnapshot(
+          el.state.plc,
+          layout.channels,
+          execMode,
+          Boolean(live.bridgeConnected ?? false)
+        );
+      } else if (type === 'voltmeter_ac') {
+        visualStates[el.comp.id] = { rms: Math.sqrt(Math.max(0, el.state.rmsSq)) };
+      } else if (type === 'ammeter_ac') {
+        visualStates[el.comp.id] = { rms: Math.sqrt(Math.max(0, el.state.rmsSq)) };
+      } else if (type === 'wattmeter') {
+        visualStates[el.comp.id] = { pAvg: el.state.pAvg, v, i };
+      } else if (type === 'ohmmeter') {
+        const iTest = Math.max(1e-6, Number(el.comp.params.testCurrent ?? 0.001));
+        const rRef = 2.5 / iTest;
+        const iNet = iTest - v / rRef;
+        const rMeas = iNet > 2.5e-7 && v >= -0.05 ? Math.max(0, v / iNet) : Infinity;
+        visualStates[el.comp.id] = { ohms: Number.isFinite(rMeas) && rMeas <= 1e7 ? rMeas : -1 };
+      } else if (type === 'freq_counter') {
+        visualStates[el.comp.id] = {
+          freqHz: el.state.freqHz,
+          dutyPct: Math.round(el.state.duty * 100),
+        };
+      } else if (type === 'multimeter') {
+        const mode = String(el.comp.params.mode ?? 'v_dc');
+        const iNet = 0.001 - v / 2500;
+        const rRaw = iNet > 2.5e-7 && v >= -0.05 ? Math.max(0, v / iNet) : -1;
+        const rMeas = rRaw >= 0 && rRaw <= 1e7 ? rRaw : -1;
+        visualStates[el.comp.id] = {
+          mode,
+          rms: Math.sqrt(Math.max(0, el.state.rmsSq)),
+          ohms: rMeas,
+        };
+      } else if (type === 'oscilloscope') {
+        visualStates[el.comp.id] = {
+          vA: v,
+          vB: i,
+          freqHz: el.state.freqHz,
+        };
+      } else if (type === 'logic_analyzer') {
+        const th = Number(el.comp.params.threshold ?? 2.5);
+        const bits = el.nodes.map((nid) => ((nodeVoltages[nid] ?? 0) >= th ? 1 : 0));
+        const val = (bits[0] ?? 0) + ((bits[1] ?? 0) << 1) + ((bits[2] ?? 0) << 2) + ((bits[3] ?? 0) << 3);
+        visualStates[el.comp.id] = {
+          d0: bits[0] ?? 0,
+          d1: bits[1] ?? 0,
+          d2: bits[2] ?? 0,
+          d3: bits[3] ?? 0,
+          hex: val.toString(16).toUpperCase(),
         };
       }
     }
@@ -1668,6 +2391,7 @@ export class CircuitSimulator {
       case 'switch_spst':
       case 'pushbutton':
       case 'ammeter':
+      case 'ammeter_ac':
       case 'probe_i':
       case 'fuse':
       case 'vsource_dc':
@@ -1675,6 +2399,7 @@ export class CircuitSimulator {
       case 'vsource_pwm':
       case 'isource_dc':
       case 'sensor_4_20ma':
+      case 'sensor_switch_2w':
       case 'valve_prop':
       case 'valve_onoff': {
         // primaryCurrent fluye de pin 0 -> pin 1 dentro del componente
@@ -1794,6 +2519,224 @@ export class CircuitSimulator {
       case 'timer555':
         if (n.length >= 3) out[2] = primaryCurrent;
         break;
+      case 'wattmeter':
+        if (n.length >= 4) {
+          out[0] = -primaryCurrent;
+          out[1] = primaryCurrent;
+        }
+        break;
+      case 'ohmmeter':
+        if (n.length >= 2) {
+          out[0] = primaryCurrent;
+          out[1] = -primaryCurrent;
+        }
+        break;
+      case 'multimeter':
+        if (n.length >= 2) {
+          const mode = String(prm.mode ?? 'v_dc');
+          if (mode === 'i_dc' || mode === 'i_ac') {
+            out[0] = -primaryCurrent;
+            out[1] = primaryCurrent;
+          } else if (mode === 'ohm') {
+            out[0] = primaryCurrent;
+            out[1] = -primaryCurrent;
+          }
+        }
+        break;
+      case 'sensor_fuel_0_10v': {
+        // Pines: 0=+24V, 1=0V, 2=OUT, 3=FULL
+        if (n.length >= 4) {
+          const v0 = this.getNodeV(x, n[0]);
+          const v1 = this.getNodeV(x, n[1]);
+          const v2 = this.getNodeV(x, n[2]);
+          const v3 = this.getNodeV(x, n[3]);
+          const iSup = (v0 - v1) / 1000;
+          const levelPct = Number(live.value ?? prm.value ?? 50);
+          const res = evalFuelLevel010V(
+            v0 - v1,
+            levelPct,
+            Number(prm.vEmpty ?? 1.0),
+            Number(prm.vFull ?? 10.0),
+            Number(prm.vMinSupply ?? 12.0),
+            Number(prm.fullThreshold ?? 95),
+            Number(prm.rOut ?? 100)
+          );
+          const iOutToNet = res.iEq - res.gOut * (v2 - v1);
+          const iFullToGnd = (v3 - v1) / (res.fullContactClosed ? 2.0 : 1e8);
+          out[0] = -iSup;
+          out[2] = iOutToNet;
+          out[3] = -iFullToGnd;
+          out[1] = iSup - iOutToNet + iFullToGnd;
+        }
+        break;
+      }
+      case 'sensor_prox_3w': {
+        // Pines: 0=+24V, 1=0V, 2=OUT
+        if (n.length >= 3) {
+          const v0 = this.getNodeV(x, n[0]);
+          const v1 = this.getNodeV(x, n[1]);
+          const v2 = this.getNodeV(x, n[2]);
+          const active = Boolean(live.active ?? prm.active ?? false);
+          const outType = String(el.def.fixedParams?.outputType ?? 'pnp_pushpull') as DigitalSensor3WOutputType;
+          const res = evalDigitalSensor3W(v0 - v1, active, outType, Number(prm.vMinSupply ?? 10));
+          const iSup = (v0 - v1) / 2400;
+          const i02 = (v0 - v2) / res.rToPos;
+          const i21 = (v2 - v1) / res.rToNeg;
+          out[0] = -(iSup + i02);
+          out[1] = iSup + i21;
+          out[2] = i02 - i21;
+        }
+        break;
+      }
+      case 'rocker_switch': {
+        const variant = String(el.def.fixedParams?.rockerVariant ?? '1p_onoff');
+        const pos = Number(live.pos ?? prm.pos ?? 0);
+        const addBr = (a: number, b: number, iAB: number) => {
+          if (a < out.length && b < out.length) {
+            out[a] -= iAB;
+            out[b] += iAB;
+          }
+        };
+        const addLed = (aIdx: number, kIdx: number) => {
+          if (aIdx >= n.length || kIdx >= n.length) return;
+          const iL = evalDiode(this.getNodeV(x, n[aIdx]) - this.getNodeV(x, n[kIdx]), 2.0, 1800).current;
+          addBr(aIdx, kIdx, iL);
+        };
+        if (variant === '1p_mom' || variant === '1p_onoff') {
+          if (n.length >= 6) {
+            addBr(0, 1, (this.getNodeV(x, n[0]) - this.getNodeV(x, n[1])) / (pos !== 0 ? 0.05 : 1e8));
+            addLed(2, 3);
+            addLed(4, 5);
+          }
+        } else if (variant === '2w_mom') {
+          if (n.length >= 7) {
+            addBr(0, 1, (this.getNodeV(x, n[0]) - this.getNodeV(x, n[1])) / (pos === -1 ? 0.05 : 1e8));
+            addBr(1, 2, (this.getNodeV(x, n[1]) - this.getNodeV(x, n[2])) / (pos === 1 ? 0.05 : 1e8));
+            addLed(3, 4);
+            addLed(5, 6);
+          }
+        } else if (variant === '2p_onoff') {
+          if (n.length >= 8) {
+            addBr(0, 1, (this.getNodeV(x, n[0]) - this.getNodeV(x, n[1])) / (pos !== 0 ? 0.05 : 1e8));
+            addBr(2, 3, (this.getNodeV(x, n[2]) - this.getNodeV(x, n[3])) / (pos !== 0 ? 0.05 : 1e8));
+            addLed(4, 5);
+            addLed(6, 7);
+          }
+        } else if (variant === 'wiper_dpdt') {
+          if (n.length >= 10) {
+            addBr(0, 1, (this.getNodeV(x, n[0]) - this.getNodeV(x, n[1])) / (pos === 1 ? 0.05 : 1e8));
+            addBr(1, 2, (this.getNodeV(x, n[1]) - this.getNodeV(x, n[2])) / (pos === -1 ? 0.05 : 1e8));
+            addBr(3, 4, (this.getNodeV(x, n[3]) - this.getNodeV(x, n[4])) / (pos === 1 ? 0.05 : 1e8));
+            addBr(4, 5, (this.getNodeV(x, n[4]) - this.getNodeV(x, n[5])) / (pos === -1 ? 0.05 : 1e8));
+            addLed(6, 7);
+            addLed(8, 9);
+          }
+        }
+        break;
+      }
+      case 'relay': {
+        if (n.length >= 5) {
+          const iCoil = (this.getNodeV(x, n[0]) - this.getNodeV(x, n[1])) / Math.max(1, Number(prm.coilR ?? 360));
+          const iNo = (this.getNodeV(x, n[2]) - this.getNodeV(x, n[3])) / (el.state.relayClosed ? 0.02 : 1e8);
+          const iNc = (this.getNodeV(x, n[2]) - this.getNodeV(x, n[4])) / (el.state.relayClosed ? 1e8 : 0.02);
+          out[0] = -iCoil;
+          out[1] = iCoil;
+          out[2] = -(iNo + iNc);
+          out[3] = iNo;
+          out[4] = iNc;
+        }
+        break;
+      }
+      case 'relay_dpdt': {
+        if (n.length >= 8) {
+          const iCoil = (this.getNodeV(x, n[0]) - this.getNodeV(x, n[1])) / Math.max(1, Number(prm.coilR ?? 600));
+          const iNo1 = (this.getNodeV(x, n[2]) - this.getNodeV(x, n[3])) / (el.state.relayClosed ? 0.02 : 1e8);
+          const iNc1 = (this.getNodeV(x, n[2]) - this.getNodeV(x, n[4])) / (el.state.relayClosed ? 1e8 : 0.02);
+          const iNo2 = (this.getNodeV(x, n[5]) - this.getNodeV(x, n[6])) / (el.state.relayClosed ? 0.02 : 1e8);
+          const iNc2 = (this.getNodeV(x, n[5]) - this.getNodeV(x, n[7])) / (el.state.relayClosed ? 1e8 : 0.02);
+          out[0] = -iCoil;
+          out[1] = iCoil;
+          out[2] = -(iNo1 + iNc1);
+          out[3] = iNo1;
+          out[4] = iNc1;
+          out[5] = -(iNo2 + iNc2);
+          out[6] = iNo2;
+          out[7] = iNc2;
+        }
+        break;
+      }
+      case 'relay_spst': {
+        if (n.length >= 4) {
+          const iCoil = (this.getNodeV(x, n[0]) - this.getNodeV(x, n[1])) / Math.max(1, Number(prm.coilR ?? 80));
+          const iCont =
+            (this.getNodeV(x, n[2]) - this.getNodeV(x, n[3])) /
+            (el.state.relayClosed ? Number(prm.rOn ?? 0.005) : 1e8);
+          out[0] = -iCoil;
+          out[1] = iCoil;
+          out[2] = -iCont;
+          out[3] = iCont;
+        }
+        break;
+      }
+      case 'contactor': {
+        if (n.length >= 8) {
+          const iCoil = (this.getNodeV(x, n[0]) - this.getNodeV(x, n[1])) / Math.max(1, Number(prm.coilR ?? 200));
+          const rC = el.state.relayClosed ? 0.01 : 1e8;
+          const i1 = (this.getNodeV(x, n[2]) - this.getNodeV(x, n[3])) / rC;
+          const i2 = (this.getNodeV(x, n[4]) - this.getNodeV(x, n[5])) / rC;
+          const i3 = (this.getNodeV(x, n[6]) - this.getNodeV(x, n[7])) / rC;
+          out[0] = -iCoil;
+          out[1] = iCoil;
+          out[2] = -i1;
+          out[3] = i1;
+          out[4] = -i2;
+          out[5] = i2;
+          out[6] = -i3;
+          out[7] = i3;
+        }
+        break;
+      }
+      case 'diode_dual': {
+        if (n.length >= 4) {
+          const vf = Number(prm.vf ?? 0.64);
+          const rs = Number(prm.rs ?? 0.05);
+          const i1 = evalDiode(this.getNodeV(x, n[0]) - this.getNodeV(x, n[1]), vf, rs).current;
+          const i2 = evalDiode(this.getNodeV(x, n[2]) - this.getNodeV(x, n[3]), vf, rs).current;
+          out[0] = -i1;
+          out[1] = i1;
+          out[2] = -i2;
+          out[3] = i2;
+        }
+        break;
+      }
+      case 'dcdc_converter': {
+        if (n.length >= 4) {
+          const v0 = this.getNodeV(x, n[0]);
+          const v1 = this.getNodeV(x, n[1]);
+          const v2 = this.getNodeV(x, n[2]);
+          const v3 = this.getNodeV(x, n[3]);
+          const vIn = v0 - v1;
+          const res = evalDcDcConverter(
+            vIn,
+            this.getNumParam(el, 'vOut', 12),
+            this.getNumParam(el, 'vMinIn', 18),
+            this.getNumParam(el, 'rOut', 0.02)
+          );
+          const iQuiescent = vIn / 1000;
+          const iReflect =
+            res.active && el.state.iPrev > 0
+              ? (el.state.iPrev * res.vTarget) / (0.85 * Math.max(12, vIn))
+              : 0;
+          const iInTot = iQuiescent + iReflect;
+          const iOut = res.iEq - res.gOut * (v2 - v3);
+          const iRef = (v1 - v3) / 1e5;
+          out[0] = -iInTot;
+          out[1] = iInTot - iRef;
+          out[2] = iOut;
+          out[3] = -iOut + iRef;
+        }
+        break;
+      }
       case 'sensor_volt': {
         // Pines: 0=V+, 1=OUT, 2=GND
         if (n.length >= 3) {
@@ -1819,49 +2762,129 @@ export class CircuitSimulator {
         break;
       }
       case 'industrial_controller': {
-        // Pines: 0=V+, 1=GND, 2=AI_mA, 3=AI_V, 4=IN_PWM, 5=IN_FRQ, 6=VREF, 7=DO_ON, 8=PWM_P
-        if (n.length >= 9 && el.state.ctrl) {
+        if (n.length >= 2 && el.state.ctrl) {
           const ctrl = el.state.ctrl;
+          const layout = getControllerLayout(prm);
           const addBranch = (a: number, b: number, iFromAToB: number) => {
-            out[a] -= iFromAToB;
-            out[b] += iFromAToB;
+            if (a < out.length && b < out.length) {
+              out[a] -= iFromAToB;
+              out[b] += iFromAToB;
+            }
           };
           const v = n.map((nid) => this.getNodeV(x, nid));
           addBranch(0, 1, (v[0] - v[1]) / 240);
-          addBranch(2, 1, (v[2] - v[1]) / Math.max(10, Number(prm.rShunt ?? 250)));
-          addBranch(3, 1, (v[3] - v[1]) / 1e5);
-          addBranch(4, 1, (v[4] - v[1]) / 1e4);
-          addBranch(5, 1, (v[5] - v[1]) / 1e4);
+
+          const rShunt = Math.max(10, Number(prm.rShunt ?? 250));
+          for (let i = 0; i < layout.inputs.length; i++) {
+            const pIdx = 2 + i;
+            if (pIdx >= v.length) continue;
+            const ch = layout.inputs[i];
+            const rIn = ch.kind === 'ai_ma' ? rShunt : ch.kind === 'ai_v' ? 1e5 : 1e4;
+            addBranch(pIdx, 1, (v[pIdx] - v[1]) / rIn);
+          }
 
           const vMinSup = Number(prm.vMinSupply ?? 9.0);
-          if (v[0] - v[1] >= vMinSup) {
-            const vRef = Number(prm.vRef ?? 5.0);
-            addBranch(1, 6, 0.1 * (vRef - (v[6] - v[1])));
-          } else {
-            addBranch(6, 1, (v[6] - v[1]) / 1e4);
-          }
-
-          if (ctrl.powered && ctrl.doActive) {
-            addBranch(0, 7, (v[0] - v[7]) / 0.25);
-            addBranch(7, 1, (v[7] - v[1]) / 1e5);
-          } else {
-            addBranch(0, 7, (v[0] - v[7]) / 1e6);
-            addBranch(7, 1, (v[7] - v[1]) / 1e4);
-          }
-
+          const vRef = Number(prm.vRef ?? 5.0);
           const pwmFreq = Math.max(20, Number(prm.pwmFreq ?? 150));
           const phase = (((this.time * pwmFreq) % 1) + 1) % 1;
-          if (ctrl.powered && ctrl.propDuty > 0.005) {
-            if (phase < ctrl.propDuty) {
-              addBranch(0, 8, (v[0] - v[8]) / 0.25);
-              addBranch(8, 1, (v[8] - v[1]) / 1e6);
-            } else {
-              addBranch(0, 8, (v[0] - v[8]) / 1e6);
-              addBranch(8, 1, (v[8] - v[1]) / 0.3);
+          const outBase = 2 + layout.inputs.length;
+
+          for (let i = 0; i < layout.outputs.length; i++) {
+            const pIdx = outBase + i;
+            if (pIdx >= v.length) continue;
+            const ch = layout.outputs[i];
+            if (ch.kind === 'vref') {
+              if (v[0] - v[1] >= vMinSup) {
+                addBranch(1, pIdx, 0.1 * (vRef - (v[pIdx] - v[1])));
+              } else {
+                addBranch(pIdx, 1, (v[pIdx] - v[1]) / 1e4);
+              }
+            } else if (ch.kind === 'do_onoff') {
+              if (ctrl.powered && Boolean(ctrl.doStates[ch.id])) {
+                addBranch(0, pIdx, (v[0] - v[pIdx]) / 0.25);
+                addBranch(pIdx, 1, (v[pIdx] - v[1]) / 1e5);
+              } else {
+                addBranch(0, pIdx, (v[0] - v[pIdx]) / 1e6);
+                addBranch(pIdx, 1, (v[pIdx] - v[1]) / 1e4);
+              }
+            } else if (ch.kind === 'pwm_prop') {
+              const duty = ctrl.propStates[ch.id]?.duty ?? 0;
+              if (ctrl.powered && duty > 0.005) {
+                if (phase < duty) {
+                  addBranch(0, pIdx, (v[0] - v[pIdx]) / 0.25);
+                  addBranch(pIdx, 1, (v[pIdx] - v[1]) / 1e6);
+                } else {
+                  addBranch(0, pIdx, (v[0] - v[pIdx]) / 1e6);
+                  addBranch(pIdx, 1, (v[pIdx] - v[1]) / 0.3);
+                }
+              } else {
+                addBranch(0, pIdx, (v[0] - v[pIdx]) / 1e6);
+                addBranch(pIdx, 1, (v[pIdx] - v[1]) / 1e4);
+              }
             }
-          } else {
-            addBranch(0, 8, (v[0] - v[8]) / 1e6);
-            addBranch(8, 1, (v[8] - v[1]) / 1e4);
+          }
+        }
+        break;
+      }
+      case 'plc_modular': {
+        if (n.length >= 2 && el.state.plc) {
+          const plc = el.state.plc;
+          const layout = getPlcLayout(prm, el.def.fixedParams);
+          const addBranch = (a: number, b: number, iFromAToB: number) => {
+            if (a < out.length && b < out.length) {
+              out[a] -= iFromAToB;
+              out[b] += iFromAToB;
+            }
+          };
+          const v = n.map((nid) => this.getNodeV(x, nid));
+          addBranch(0, 1, (v[0] - v[1]) / 120);
+
+          const rShunt = Math.max(10, Number(prm.rShunt ?? 250));
+          for (let idx = 0; idx < layout.inputs.length; idx++) {
+            const pIdx = 2 + idx;
+            if (pIdx >= v.length) continue;
+            const ch = layout.inputs[idx];
+            const rIn = ch.kind === 'ai_4_20ma' ? rShunt : ch.kind === 'ai_0_10v' ? 1e5 : 4700;
+            addBranch(pIdx, 1, (v[pIdx] - v[1]) / rIn);
+          }
+
+          const vSupNow = Math.max(0, v[0] - v[1]);
+          const outBase = 2 + layout.inputs.length;
+          for (let idx = 0; idx < layout.outputs.length; idx++) {
+            const pIdx = outBase + idx;
+            if (pIdx >= v.length) continue;
+            const ch = layout.outputs[idx];
+            const addr = normalizePlcAddress(ch.address);
+            if (ch.kind === 'do_24v') {
+              if (plc.powered && plc.cpuRun && Boolean(plc.mem.Q[addr])) {
+                addBranch(0, pIdx, (v[0] - v[pIdx]) / 0.25);
+                addBranch(pIdx, 1, (v[pIdx] - v[1]) / 1e5);
+              } else {
+                addBranch(0, pIdx, (v[0] - v[pIdx]) / 1e6);
+                addBranch(pIdx, 1, (v[pIdx] - v[1]) / 1e4);
+              }
+            } else if (ch.kind === 'ao_0_10v') {
+              if (plc.powered && plc.cpuRun) {
+                const vOut = siemensCountsToVolts(plc.mem.QW[addr] ?? 0);
+                addBranch(1, pIdx, 0.1 * (vOut - (v[pIdx] - v[1])));
+              } else {
+                addBranch(pIdx, 1, (v[pIdx] - v[1]) / 1e4);
+              }
+            } else if (ch.kind === 'ao_4_20ma') {
+              if (plc.powered && plc.cpuRun) {
+                const iTarget = siemensCountsToMa(plc.mem.QW[addr] ?? 0) / 1000;
+                const vPin = v[pIdx] - v[1];
+                const vMaxComp = Math.max(2, vSupNow - 2.0);
+                if (vPin < vMaxComp) {
+                  addBranch(0, pIdx, iTarget);
+                  addBranch(pIdx, 1, vPin / 1e5);
+                } else {
+                  addBranch(1, pIdx, 0.05 * (vMaxComp - vPin));
+                }
+              } else {
+                addBranch(pIdx, 1, (v[pIdx] - v[1]) / 1e4);
+              }
+            }
           }
         }
         break;

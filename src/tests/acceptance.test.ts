@@ -5,11 +5,22 @@
  */
 
 import { describe, expect, it } from 'vitest';
+import {
+  cloneDefaultControllerChannels,
+  getControllerLayout,
+  serializeControllerChannels,
+  type ControllerIOChannel,
+} from '../core/controllerLayout';
 import { runERC } from '../core/erc';
+import { getComponentPinPositions, mergeCollinearWire } from '../core/geometry';
+import { extractNetlist } from '../core/netlist';
+import { getDatasheetForDefinition, INDUSTRIAL_DATASHEETS } from '../library/datasheets';
 import { deserializeProject, serializeProject } from '../core/serialization';
+import type { Sheet } from '../core/types';
 import { CircuitSimulator } from '../engine/simulator';
 import { EXAMPLE_CIRCUITS } from '../examples/examples';
 import { getAllDefinitions, getDefinitionById } from '../library/registry';
+import { drawComponentSymbol } from '../symbols/drawSymbol';
 
 function getExample(id: string) {
   const ex = EXAMPLE_CIRCUITS.find((e) => e.id === id);
@@ -435,5 +446,653 @@ describe('Pruebas de aceptación — SimuPlant Etapa 1', () => {
     fr = sim.runTo(0.60, dt);
     expect(Number(fr.visualStates['a1']?.activeCmd ?? 0)).toBeCloseTo(0.85, 2);
     expect(Number(fr.visualStates['y1']?.currentMa ?? 0)).toBeGreaterThan(700);
+  });
+
+  it('14. Controlador con entradas y salidas dinámicas adicionales (I/O configurables + serialización)', () => {
+    const customChannels: ControllerIOChannel[] = [
+      ...cloneDefaultControllerChannels(),
+      { id: 'in_di_1', side: 'in', kind: 'di', label: 'DI_STOP' },
+      { id: 'out_do_2', side: 'out', kind: 'do_onoff', label: 'DO_AUX', sourceId: 'in_di_1' },
+      { id: 'out_pwm_2', side: 'out', kind: 'pwm_prop', label: 'PWM_P2', sourceId: 'global' },
+    ];
+    const ioConfig = serializeControllerChannels(customChannels);
+
+    const layout = getControllerLayout({ ioConfig });
+    // 5 entradas + 5 salidas + V+ + GND = 12 pines, todos en coordenadas enteras de rejilla
+    expect(layout.inputs).toHaveLength(5);
+    expect(layout.outputs).toHaveLength(5);
+    expect(layout.pins).toHaveLength(12);
+    for (const p of layout.pins) {
+      expect(Number.isInteger(p.x)).toBe(true);
+      expect(Number.isInteger(p.y)).toBe(true);
+    }
+
+    // Construir circuito mínimo con el controlador expandido: V24 -> V+ y DI_STOP, y validar DO_AUX ON + PWM_P2 activo
+    const proj = getExample('industrial_controller_4_20ma_prop').build();
+    const sheet = proj.sheets[0];
+    const a1 = sheet.components.find((c) => c.id === 'a1')!;
+    a1.params.ioConfig = ioConfig;
+    a1.params.controlSource = 'manual';
+    a1.params.manualCmd = 0.75;
+
+    const a1Def = getDefinitionById(a1.definitionId)!;
+    const pinPositions = getComponentPinPositions(a1, a1Def);
+    expect(pinPositions).toHaveLength(12);
+
+    // Conectar V+ (pin 0), GND (pin 1) y DI_STOP (pin 6 = 2 + 4) a 24 V
+    const pVPlus = pinPositions[0];
+    const pGnd = pinPositions[1];
+    const pDi = pinPositions[2 + 4];
+    const pDoAux = pinPositions[2 + 5 + 3];
+    const pPwm2 = pinPositions[2 + 5 + 4];
+
+    sheet.components = [
+      { id: 'v24', definitionId: 'vsrc_dc', refDes: 'V24', x: 4, y: 12, rotation: 0, mirrorX: false, mirrorY: false, params: { voltage: 24 } },
+      { id: 'gnd1', definitionId: 'gnd', refDes: 'GND', x: 4, y: 20, rotation: 0, mirrorX: false, mirrorY: false, params: {} },
+      a1,
+      { id: 'r_do2', definitionId: 'res_generic', refDes: 'R_DO2', x: Math.round(pDoAux.x + 5), y: Math.round(pDoAux.y + 2), rotation: 90, mirrorX: false, mirrorY: false, params: { resistance: 100 } },
+      { id: 'y_p2', definitionId: 'valve_prop_24v', refDes: 'Y_P2', x: Math.round(pPwm2.x + 3), y: Math.round(pPwm2.y + 2), rotation: 0, mirrorX: false, mirrorY: false, params: { resistance: 14, inductance: 0.035, iMin: 0.2, iMax: 0.8 } },
+    ];
+    sheet.wires = [
+      { id: 'w1', points: [{ x: 4, y: 10 }, { x: 4, y: pVPlus.y }, pVPlus] },
+      { id: 'w2', points: [{ x: 4, y: 10 }, { x: 8, y: 10 }, { x: 8, y: pDi.y }, pDi] },
+      { id: 'w3', points: [{ x: 4, y: 14 }, { x: 4, y: 20 }, { x: pGnd.x, y: 20 }, pGnd] },
+      { id: 'w4', points: [pDoAux, { x: Math.round(pDoAux.x + 5), y: pDoAux.y }] },
+      { id: 'w5', points: [{ x: Math.round(pDoAux.x + 5), y: Math.round(pDoAux.y + 4) }, { x: Math.round(pDoAux.x + 5), y: 20 }, { x: pGnd.x, y: 20 }] },
+      { id: 'w6', points: [pPwm2, { x: Math.round(pPwm2.x + 3), y: pPwm2.y }] },
+      { id: 'w7', points: [{ x: Math.round(pPwm2.x + 3), y: Math.round(pPwm2.y + 4) }, { x: Math.round(pPwm2.x + 3), y: 20 }, { x: pGnd.x, y: 20 }] },
+    ];
+
+    const sim = new CircuitSimulator();
+    const dt = 200e-6;
+    const errs = sim.loadCircuit(sheet, getDefinitionById);
+    expect(errs).toHaveLength(0);
+
+    const fr = sim.runTo(0.22, dt);
+    expect(fr.errors).toHaveLength(0);
+    // DI_STOP recibe 24 V -> DO_AUX (vinculado a in_di_1) debe encenderse y entregar ~24 V sobre R_DO2
+    expect(fr.visualStates['a1']?.['do_out_do_2']).toBe(true);
+    expect(fr.pinVoltages['r_do2'][0]).toBeGreaterThan(20);
+    // PWM_P2 (vinculado a global = manual 75%) debe regular corriente en Y_P2
+    expect(Number(fr.visualStates['y_p2']?.currentMa ?? 0)).toBeGreaterThan(550);
+
+    // Verificar round-trip JSON preserva ioConfig
+    const restored = deserializeProject(serializeProject(proj));
+    const restoredA1 = restored.sheets[0].components.find((c) => c.id === 'a1')!;
+    expect(getControllerLayout(restoredA1.params).pins).toHaveLength(12);
+  });
+
+  it('15. Instrumentos virtuales: Óhmetro, Frecuencímetro PWM, Vatímetro 4 pines y Voltímetro AC RMS', () => {
+    const instIds = [
+      'inst_oscilloscope',
+      'inst_logic_analyzer',
+      'inst_multimeter',
+      'inst_voltmeter',
+      'inst_voltmeter_ac',
+      'inst_ammeter',
+      'inst_ammeter_ac',
+      'inst_wattmeter',
+      'inst_ohmmeter',
+      'inst_freq_counter',
+      'inst_sig_gen',
+      'inst_pwm_gen',
+    ];
+    for (const id of instIds) {
+      expect(getDefinitionById(id)).toBeDefined();
+    }
+
+    // 1) Óhmetro midiendo resistencia de 2.2 kΩ
+    const sheetOhm: Sheet = {
+      id: 's1',
+      name: 'Ohm',
+      number: 1,
+      components: [
+        { id: 'om1', definitionId: 'inst_ohmmeter', refDes: 'OM1', x: 8, y: 6, rotation: 0 as const, mirrorX: false, mirrorY: false, params: { testCurrent: 0.001 } },
+        { id: 'r1', definitionId: 'res_generic', refDes: 'R1', x: 8, y: 10, rotation: 0 as const, mirrorX: false, mirrorY: false, params: { resistance: 2200 } },
+        { id: 'gnd1', definitionId: 'gnd', refDes: 'GND', x: 10, y: 12, rotation: 0 as const, mirrorX: false, mirrorY: false, params: {} },
+      ],
+      wires: [
+        { id: 'w1', points: [{ x: 6, y: 6 }, { x: 6, y: 10 }] },
+        { id: 'w2', points: [{ x: 10, y: 6 }, { x: 10, y: 10 }, { x: 10, y: 12 }] },
+      ],
+      junctions: [],
+      netLabels: [],
+      texts: [],
+      shapes: [],
+    };
+    const simOhm = new CircuitSimulator();
+    expect(simOhm.loadCircuit(sheetOhm, getDefinitionById)).toHaveLength(0);
+    simOhm.step(1e-4);
+    const frOhm = simOhm.buildFrame();
+    expect(Number(frOhm.visualStates['om1']?.ohms ?? 0)).toBeCloseTo(2200, 0);
+
+    // 2) Frecuencímetro midiendo señal PWM de 500 Hz al 40 % + Vatímetro 4 pines midiendo carga DC 12 V / 10 Ω = 14.4 W
+    const sheetBench: Sheet = {
+      id: 's2',
+      name: 'Bench',
+      number: 1,
+      components: [
+        { id: 'pg1', definitionId: 'inst_pwm_gen', refDes: 'PG1', x: 4, y: 8, rotation: 0 as const, mirrorX: false, mirrorY: false, params: { frequency: 500, duty: 0.4, vHigh: 5, vLow: 0 } },
+        { id: 'fc1', definitionId: 'inst_freq_counter', refDes: 'FC1', x: 10, y: 8, rotation: 0 as const, mirrorX: false, mirrorY: false, params: { threshold: 2.5 } },
+        { id: 'vdc', definitionId: 'vsrc_dc', refDes: 'V1', x: 4, y: 16, rotation: 0 as const, mirrorX: false, mirrorY: false, params: { voltage: 12 } },
+        { id: 'wm1', definitionId: 'inst_wattmeter', refDes: 'WM1', x: 10, y: 15, rotation: 0 as const, mirrorX: false, mirrorY: false, params: {} },
+        { id: 'rl', definitionId: 'res_generic', refDes: 'RL', x: 16, y: 16, rotation: 90 as const, mirrorX: false, mirrorY: false, params: { resistance: 10 } },
+        { id: 'gnd1', definitionId: 'gnd', refDes: 'GND', x: 4, y: 20, rotation: 0 as const, mirrorX: false, mirrorY: false, params: {} },
+      ],
+      wires: [
+        { id: 'w1', points: [{ x: 4, y: 6 }, { x: 8, y: 6 }, { x: 8, y: 8 }] },
+        { id: 'w2', points: [{ x: 12, y: 8 }, { x: 12, y: 10 }, { x: 4, y: 10 }] },
+        { id: 'w3', points: [{ x: 4, y: 10 }, { x: 2, y: 10 }, { x: 2, y: 20 }, { x: 4, y: 20 }] },
+        { id: 'w4', points: [{ x: 4, y: 14 }, { x: 8, y: 14 }] },
+        { id: 'w5', points: [{ x: 8, y: 14 }, { x: 8, y: 16 }] },
+        { id: 'w6', points: [{ x: 12, y: 14 }, { x: 16, y: 14 }] },
+        { id: 'w7', points: [{ x: 16, y: 18 }, { x: 12, y: 18 }, { x: 12, y: 16 }] },
+        { id: 'w8', points: [{ x: 12, y: 18 }, { x: 4, y: 18 }, { x: 4, y: 20 }] },
+      ],
+      junctions: [],
+      netLabels: [],
+      texts: [],
+      shapes: [],
+    };
+    const simBench = new CircuitSimulator();
+    expect(simBench.loadCircuit(sheetBench, getDefinitionById)).toHaveLength(0);
+    const frBench = simBench.runTo(0.15, 50e-6);
+    expect(frBench.errors).toHaveLength(0);
+    expect(Number(frBench.visualStates['fc1']?.freqHz ?? 0)).toBeCloseTo(500, -1);
+    expect(Number(frBench.visualStates['fc1']?.dutyPct ?? 0)).toBeGreaterThanOrEqual(36);
+    expect(Number(frBench.visualStates['fc1']?.dutyPct ?? 0)).toBeLessThanOrEqual(44);
+    expect(Number(frBench.visualStates['wm1']?.pAvg ?? 0)).toBeCloseTo(14.4, 0);
+
+    // 3) Óhmetro (Voc = 2.5 V) sobre transmisor 4–20 mA sin alimentación: NO debe encender al sensor y debe marcar OL (-1)
+    const sheetOhmSensor: Sheet = {
+      id: 's3',
+      name: 'OhmSensor',
+      number: 1,
+      components: [
+        { id: 'b1', definitionId: 'sensor_temp_4_20ma', refDes: 'B1', x: 8, y: 6, rotation: 0 as const, mirrorX: false, mirrorY: false, params: { value: 20, minVal: -50, maxVal: 150, iMin: 0.004, iMax: 0.02, vDrop: 8 } },
+        { id: 'om2', definitionId: 'inst_ohmmeter', refDes: 'OM2', x: 8, y: 11, rotation: 0 as const, mirrorX: false, mirrorY: false, params: { testCurrent: 0.001 } },
+        { id: 'gnd1', definitionId: 'gnd', refDes: 'GND', x: 10, y: 13, rotation: 0 as const, mirrorX: false, mirrorY: false, params: {} },
+      ],
+      wires: [
+        { id: 'w1', points: [{ x: 7, y: 8 }, { x: 6, y: 8 }, { x: 6, y: 11 }] },
+        { id: 'w2', points: [{ x: 9, y: 8 }, { x: 10, y: 8 }, { x: 10, y: 11 }] },
+        { id: 'w3', points: [{ x: 10, y: 11 }, { x: 10, y: 13 }] },
+      ],
+      junctions: [],
+      netLabels: [],
+      texts: [],
+      shapes: [],
+    };
+    const simOhmS = new CircuitSimulator();
+    expect(simOhmS.loadCircuit(sheetOhmSensor, getDefinitionById)).toHaveLength(0);
+    simOhmS.step(1e-4);
+    const frOhmS = simOhmS.buildFrame();
+    expect(frOhmS.visualStates['b1']?.saturated).toBe(true);
+    expect(Math.abs(frOhmS.componentCurrents['b1'])).toBeLessThan(1e-5);
+    expect(frOhmS.visualStates['om2']?.ohms).toBe(-1); // OL
+  });
+
+  it('16. Sensores analógicos de presión 4–20 mA (0–400, 0–100, 0–10, 0–2.5 bar) y nivel combustible 0–10 V', () => {
+    const pressCases: Array<[string, number, number]> = [
+      ['sensor_press_400bar', 200, 12.0],
+      ['sensor_press_100bar', 35, 9.6],
+      ['sensor_press_10bar', 5, 12.0],
+      ['sensor_press_2_5bar', 1.25, 12.0],
+    ];
+
+    for (const [defId, val, expectedMa] of pressCases) {
+      const sPress: Sheet = {
+        id: 'sp',
+        name: defId,
+        number: 1,
+        components: [
+          { id: 'v24', definitionId: 'vsrc_dc', refDes: 'V1', x: 4, y: 10, rotation: 0 as const, mirrorX: false, mirrorY: false, params: { voltage: 24 } },
+          { id: 'gnd', definitionId: 'gnd', refDes: 'GND', x: 4, y: 14, rotation: 0 as const, mirrorX: false, mirrorY: false, params: {} },
+          { id: 'pt', definitionId: defId, refDes: 'B1', x: 10, y: 6, rotation: 0 as const, mirrorX: false, mirrorY: false, params: { value: val } },
+          { id: 'rsh', definitionId: 'res_generic', refDes: 'R1', x: 10, y: 12, rotation: 0 as const, mirrorX: false, mirrorY: false, params: { resistance: 250 } },
+        ],
+        wires: [
+          { id: 'w1', points: [{ x: 4, y: 8 }, { x: 4, y: 5 }, { x: 11, y: 5 }, { x: 11, y: 8 }] },
+          { id: 'w2', points: [{ x: 9, y: 8 }, { x: 8, y: 8 }, { x: 8, y: 12 }] },
+          { id: 'w3', points: [{ x: 12, y: 12 }, { x: 12, y: 14 }, { x: 4, y: 14 }, { x: 4, y: 12 }] },
+        ],
+        junctions: [],
+        netLabels: [],
+        texts: [],
+        shapes: [],
+      };
+      const sim = new CircuitSimulator();
+      expect(sim.loadCircuit(sPress, getDefinitionById)).toHaveLength(0);
+      const fr = sim.runTo(0.01, 200e-6);
+      expect(fr.errors).toHaveLength(0);
+      expect(Number(fr.visualStates['pt']?.currentMa ?? 0)).toBeCloseTo(expectedMa, 1);
+    }
+
+    // Nivel combustible 0-10 V (0% -> 1 V, 100% -> 10 V + Pin 4 FULL a 0 V)
+    const sFuel: Sheet = {
+      id: 'sf',
+      name: 'Fuel',
+      number: 1,
+      components: [
+        { id: 'v24', definitionId: 'vsrc_dc', refDes: 'V1', x: 4, y: 10, rotation: 0 as const, mirrorX: false, mirrorY: false, params: { voltage: 24 } },
+        { id: 'gnd', definitionId: 'gnd', refDes: 'GND', x: 4, y: 16, rotation: 0 as const, mirrorX: false, mirrorY: false, params: {} },
+        { id: 'fl', definitionId: 'sensor_fuel_0_10v', refDes: 'B2', x: 12, y: 8, rotation: 0 as const, mirrorX: false, mirrorY: false, params: { value: 0 } },
+        { id: 'rfull', definitionId: 'res_generic', refDes: 'R_F', x: 16, y: 8, rotation: 90 as const, mirrorX: false, mirrorY: false, params: { resistance: 1000 } },
+      ],
+      wires: [
+        { id: 'w1', points: [{ x: 4, y: 8 }, { x: 4, y: 4 }, { x: 12, y: 4 }, { x: 12, y: 6 }] },
+        { id: 'w2', points: [{ x: 12, y: 4 }, { x: 16, y: 4 }, { x: 16, y: 6 }] },
+        { id: 'w3', points: [{ x: 14, y: 10 }, { x: 16, y: 10 }] },
+        { id: 'w4', points: [{ x: 10, y: 10 }, { x: 10, y: 16 }, { x: 4, y: 16 }, { x: 4, y: 12 }] },
+      ],
+      junctions: [],
+      netLabels: [],
+      texts: [],
+      shapes: [],
+    };
+    const simFuel = new CircuitSimulator();
+    expect(simFuel.loadCircuit(sFuel, getDefinitionById)).toHaveLength(0);
+    let frF = simFuel.runTo(0.01, 200e-6);
+    expect(frF.pinVoltages['fl'][2]).toBeCloseTo(1.0, 1);
+    expect(frF.pinVoltages['fl'][3]).toBeGreaterThan(20);
+
+    simFuel.updateLiveState('fl', { value: 100 });
+    frF = simFuel.runTo(0.02, 200e-6);
+    expect(frF.pinVoltages['fl'][2]).toBeCloseTo(10.0, 1);
+    expect(frF.pinVoltages['fl'][3]).toBeLessThan(0.5);
+  });
+
+  it('17. Sensores 3 hilos PNP/NPN (proximidad y nivel Bedia) y presostatos/termostatos con histéresis', () => {
+    const sheetDig: Sheet = {
+      id: 'sd',
+      name: 'Dig3W',
+      number: 1,
+      components: [
+        { id: 'v24', definitionId: 'vsrc_dc', refDes: 'V1', x: 4, y: 10, rotation: 0 as const, mirrorX: false, mirrorY: false, params: { voltage: 24 } },
+        { id: 'gnd', definitionId: 'gnd', refDes: 'GND', x: 4, y: 16, rotation: 0 as const, mirrorX: false, mirrorY: false, params: {} },
+        { id: 'px', definitionId: 'sensor_prox_15mm', refDes: 'B1', x: 10, y: 8, rotation: 0 as const, mirrorX: false, mirrorY: false, params: { active: true } },
+        { id: 'rp', definitionId: 'res_generic', refDes: 'R_P', x: 10, y: 13, rotation: 90 as const, mirrorX: false, mirrorY: false, params: { resistance: 10000 } },
+        { id: 'bd', definitionId: 'sensor_level_oil_npn', refDes: 'B2', x: 18, y: 8, rotation: 0 as const, mirrorX: false, mirrorY: false, params: { active: true } },
+        { id: 'rb', definitionId: 'res_generic', refDes: 'R_B', x: 18, y: 13, rotation: 90 as const, mirrorX: false, mirrorY: false, params: { resistance: 10000 } },
+      ],
+      wires: [
+        { id: 'w1', points: [{ x: 4, y: 8 }, { x: 4, y: 4 }, { x: 18, y: 4 }] },
+        { id: 'w2', points: [{ x: 9, y: 6 }, { x: 9, y: 4 }] },
+        { id: 'w3', points: [{ x: 17, y: 6 }, { x: 17, y: 4 }] },
+        { id: 'w4', points: [{ x: 11, y: 6 }, { x: 13, y: 6 }, { x: 13, y: 16 }, { x: 4, y: 16 }, { x: 4, y: 12 }] },
+        { id: 'w5', points: [{ x: 19, y: 6 }, { x: 21, y: 6 }, { x: 21, y: 16 }, { x: 13, y: 16 }] },
+        { id: 'w6', points: [{ x: 10, y: 10 }, { x: 10, y: 11 }] },
+        { id: 'w7', points: [{ x: 10, y: 15 }, { x: 10, y: 16 }, { x: 13, y: 16 }] },
+        { id: 'w8', points: [{ x: 18, y: 10 }, { x: 18, y: 11 }] },
+        { id: 'w9', points: [{ x: 18, y: 15 }, { x: 23, y: 15 }, { x: 23, y: 4 }, { x: 18, y: 4 }] },
+      ],
+      junctions: [],
+      netLabels: [],
+      texts: [],
+      shapes: [],
+    };
+
+    const simDig = new CircuitSimulator();
+    expect(simDig.loadCircuit(sheetDig, getDefinitionById)).toHaveLength(0);
+    let frDig = simDig.runTo(0.005, 100e-6);
+    expect(frDig.pinVoltages['px'][2]).toBeGreaterThan(23);
+    expect(frDig.pinVoltages['bd'][2]).toBeLessThan(0.5);
+
+    simDig.updateLiveState('px', { active: false });
+    simDig.updateLiveState('bd', { active: false });
+    frDig = simDig.runTo(0.01, 100e-6);
+    expect(frDig.pinVoltages['px'][2]).toBeLessThan(0.5);
+    expect(frDig.pinVoltages['bd'][2]).toBeGreaterThan(23);
+
+    // Termostato 92/87 °C con histéresis + Presostato 0.5 bar NC
+    const sheetSw: Sheet = {
+      id: 'ssw',
+      name: 'Switches',
+      number: 1,
+      components: [
+        { id: 'v24', definitionId: 'vsrc_dc', refDes: 'V1', x: 4, y: 10, rotation: 0 as const, mirrorX: false, mirrorY: false, params: { voltage: 24 } },
+        { id: 'gnd', definitionId: 'gnd', refDes: 'GND', x: 4, y: 16, rotation: 0 as const, mirrorX: false, mirrorY: false, params: {} },
+        { id: 'ts', definitionId: 'tsw_92_87c', refDes: 'TH1', x: 10, y: 8, rotation: 0 as const, mirrorX: false, mirrorY: false, params: { value: 80, closeAt: 92, openAt: 87 } },
+        { id: 'rt', definitionId: 'res_generic', refDes: 'RT', x: 10, y: 13, rotation: 90 as const, mirrorX: false, mirrorY: false, params: { resistance: 1000 } },
+        { id: 'ps', definitionId: 'psw_0_5bar_nc', refDes: 'PS1', x: 16, y: 8, rotation: 0 as const, mirrorX: false, mirrorY: false, params: { value: 0, closeAt: 0.4, openAt: 0.5 } },
+        { id: 'rp', definitionId: 'res_generic', refDes: 'RP', x: 16, y: 13, rotation: 90 as const, mirrorX: false, mirrorY: false, params: { resistance: 1000 } },
+      ],
+      wires: [
+        { id: 'w1', points: [{ x: 4, y: 8 }, { x: 4, y: 5 }, { x: 16, y: 5 }, { x: 16, y: 6 }] },
+        { id: 'w2', points: [{ x: 10, y: 5 }, { x: 10, y: 6 }] },
+        { id: 'w3', points: [{ x: 10, y: 10 }, { x: 10, y: 11 }] },
+        { id: 'w4', points: [{ x: 16, y: 10 }, { x: 16, y: 11 }] },
+        { id: 'w5', points: [{ x: 10, y: 15 }, { x: 10, y: 16 }, { x: 4, y: 16 }, { x: 4, y: 12 }] },
+        { id: 'w6', points: [{ x: 16, y: 15 }, { x: 16, y: 16 }, { x: 10, y: 16 }] },
+      ],
+      junctions: [],
+      netLabels: [],
+      texts: [],
+      shapes: [],
+    };
+    const simSw = new CircuitSimulator();
+    expect(simSw.loadCircuit(sheetSw, getDefinitionById)).toHaveLength(0);
+    let frSw = simSw.runTo(0.005, 100e-6);
+    expect(frSw.visualStates['ts']?.closed).toBe(false);
+    expect(frSw.visualStates['ps']?.closed).toBe(true);
+
+    simSw.updateLiveState('ts', { value: 93 });
+    simSw.updateLiveState('ps', { value: 0.8 });
+    frSw = simSw.runTo(0.01, 100e-6);
+    expect(frSw.visualStates['ts']?.closed).toBe(true);
+    expect(frSw.visualStates['ps']?.closed).toBe(false);
+
+    simSw.updateLiveState('ts', { value: 89 });
+    frSw = simSw.runTo(0.015, 100e-6);
+    expect(frSw.visualStates['ts']?.closed).toBe(true);
+
+    simSw.updateLiveState('ts', { value: 85 });
+    frSw = simSw.runTo(0.02, 100e-6);
+    expect(frSw.visualStates['ts']?.closed).toBe(false);
+  });
+
+  it('18. Relé DPDT 24 V, Doble Diodo de potencia y Conversor 24V/12V', () => {
+    const sheetPwr: Sheet = {
+      id: 'spwr',
+      name: 'Power24V',
+      number: 1,
+      components: [
+        { id: 'v24', definitionId: 'vsrc_dc', refDes: 'V1', x: 4, y: 12, rotation: 0 as const, mirrorX: false, mirrorY: false, params: { voltage: 24 } },
+        { id: 'gnd', definitionId: 'gnd', refDes: 'GND', x: 4, y: 18, rotation: 0 as const, mirrorX: false, mirrorY: false, params: {} },
+        { id: 'dc', definitionId: 'dcdc_24v_12v', refDes: 'A_DC', x: 10, y: 8, rotation: 0 as const, mirrorX: false, mirrorY: false, params: { vOut: 12, vMinIn: 18 } },
+        { id: 'rl12', definitionId: 'res_generic', refDes: 'RL12', x: 16, y: 8, rotation: 90 as const, mirrorX: false, mirrorY: false, params: { resistance: 12 } },
+        { id: 'kdp', definitionId: 'relay_dpdt_24v', refDes: 'K1', x: 12, y: 15, rotation: 0 as const, mirrorX: false, mirrorY: false, params: { coilR: 600, vPullIn: 16 } },
+        { id: 'rk1', definitionId: 'res_generic', refDes: 'RK1', x: 20, y: 13, rotation: 0 as const, mirrorX: false, mirrorY: false, params: { resistance: 100 } },
+        { id: 'dd', definitionId: 'diode_dual_mod', refDes: 'V_DD', x: 24, y: 8, rotation: 0 as const, mirrorX: false, mirrorY: false, params: { vf: 0.64, rs: 0.04 } },
+        { id: 'rd', definitionId: 'res_generic', refDes: 'RD', x: 28, y: 8, rotation: 90 as const, mirrorX: false, mirrorY: false, params: { resistance: 1000 } },
+      ],
+      wires: [
+        { id: 'w1', points: [{ x: 4, y: 10 }, { x: 4, y: 4 }, { x: 22, y: 4 }, { x: 22, y: 7 }] },
+        { id: 'w2', points: [{ x: 8, y: 7 }, { x: 8, y: 4 }] },
+        { id: 'w3', points: [{ x: 8, y: 9 }, { x: 7, y: 9 }, { x: 7, y: 18 }, { x: 4, y: 18 }, { x: 4, y: 14 }] },
+        { id: 'w4', points: [{ x: 12, y: 7 }, { x: 16, y: 7 }, { x: 16, y: 6 }] },
+        { id: 'w5', points: [{ x: 12, y: 9 }, { x: 12, y: 10 }, { x: 16, y: 10 }] },
+        { id: 'w6', points: [{ x: 9, y: 14 }, { x: 6, y: 14 }, { x: 6, y: 4 }] },
+        { id: 'w7', points: [{ x: 9, y: 16 }, { x: 9, y: 18 }, { x: 7, y: 18 }] },
+        { id: 'w8', points: [{ x: 13, y: 15 }, { x: 15, y: 15 }, { x: 15, y: 4 }] },
+        { id: 'w9', points: [{ x: 13, y: 13 }, { x: 18, y: 13 }] },
+        { id: 'w10', points: [{ x: 22, y: 13 }, { x: 22, y: 18 }, { x: 9, y: 18 }] },
+        { id: 'w11', points: [{ x: 26, y: 7 }, { x: 28, y: 7 }, { x: 28, y: 6 }] },
+        { id: 'w12', points: [{ x: 28, y: 10 }, { x: 28, y: 18 }, { x: 22, y: 18 }] },
+      ],
+      junctions: [],
+      netLabels: [],
+      texts: [],
+      shapes: [],
+    };
+    const simPwr = new CircuitSimulator();
+    expect(simPwr.loadCircuit(sheetPwr, getDefinitionById)).toHaveLength(0);
+    const frPwr = simPwr.runTo(0.01, 100e-6);
+    expect(frPwr.errors).toHaveLength(0);
+    expect(Number(frPwr.visualStates['dc']?.vOut ?? 0)).toBeCloseTo(12.0, 1);
+    expect(frPwr.visualStates['kdp']?.closed).toBe(true);
+    expect(frPwr.pinVoltages['rk1'][0]).toBeGreaterThan(23);
+    expect(frPwr.pinVoltages['dd'][1]).toBeGreaterThan(23.0);
+    expect(frPwr.pinVoltages['dd'][1]).toBeLessThan(23.6);
+  });
+
+  it('19. Integridad del catálogo de 38 dispositivos, hojas de datos y ejemplo #30', () => {
+    const newIds = [
+      'sensor_temp_4_20ma',
+      'sensor_press_400bar',
+      'sensor_press_100bar',
+      'sensor_press_10bar',
+      'sensor_press_2_5bar',
+      'sensor_fuel_0_10v',
+      'sensor_prox_15mm',
+      'sensor_prox_30mm',
+      'sensor_prox_lube',
+      'sensor_level_oil_npn',
+      'sensor_level_water_npn',
+      'sensor_level_swing_pnp',
+      'sensor_level_grease_empty',
+      'sensor_level_grease_full',
+      'sw_filter_contam',
+      'tsw_92_87c',
+      'psw_20bar_no',
+      'psw_0_5bar_nc',
+      'psw_air_508mm',
+      'rocker_1p_mom',
+      'rocker_2w_mom',
+      'rocker_1p_onoff',
+      'rocker_2p_onoff',
+      'rocker_wiper_dpdt',
+      'sw_seat_24v',
+      'valve_prop_servo_23r',
+      'valve_prop_pump_650',
+      'valve_prop_reg_820',
+      'valve_onoff_19r',
+      'valve_onoff_26r',
+      'relay_spdt_iec_24v',
+      'relay_dpdt_24v',
+      'relay_bat_main_24v',
+      'relay_pwr_150a',
+      'relay_pwr_50a',
+      'diode_term_din',
+      'diode_dual_mod',
+      'dcdc_24v_12v',
+    ];
+
+    for (const id of newIds) {
+      const def = getDefinitionById(id);
+      expect(def, `Falta definición ${id}`).toBeDefined();
+      expect(INDUSTRIAL_DATASHEETS[id], `Falta hoja de datos ${id}`).toBeDefined();
+      const ds = getDatasheetForDefinition(def!);
+      expect(ds.pins.length).toBeGreaterThanOrEqual(2);
+      expect(ds.diagnostics.length).toBeGreaterThanOrEqual(1);
+    }
+
+    const ex30 = EXAMPLE_CIRCUITS.find((e) => e.id === 'industrial_diagnostic_bench');
+    expect(ex30).toBeDefined();
+    const proj30 = ex30!.build();
+    const sim30 = new CircuitSimulator();
+    expect(sim30.loadCircuit(proj30.sheets[0], getDefinitionById)).toHaveLength(0);
+    const fr30 = sim30.runTo(0.02, 100e-6);
+    expect(fr30.errors).toHaveLength(0);
+  });
+
+  it('20. Interruptor basculante 2 polos + doble LED (ROCKER-2P) y Relé 150 A (RELAY-PWR-150A)', () => {
+    const sheetRock: Sheet = {
+      id: 'srk',
+      name: 'RockerAndPowerRelay',
+      number: 1,
+      components: [
+        { id: 'v24', definitionId: 'vsrc_dc', refDes: 'V1', x: 4, y: 12, rotation: 0 as const, mirrorX: false, mirrorY: false, params: { voltage: 24 } },
+        { id: 'gnd', definitionId: 'gnd', refDes: 'GND', x: 4, y: 20, rotation: 0 as const, mirrorX: false, mirrorY: false, params: {} },
+        // rocker_2p_onoff en (12, 10):
+        // Pines: 2(9,7), 3(9,13), 5(11,7), 6(11,13), 7(+L1)(13,7), 8(-L1)(13,13), 10(+L2)(15,7), 9(-L2)(15,13)
+        { id: 'rk', definitionId: 'rocker_2p_onoff', refDes: 'S1', x: 12, y: 10, rotation: 0 as const, mirrorX: false, mirrorY: false, params: { pos: '1' } },
+        // Relé 150A en (22, 10): A1(20,9), A2(20,11), 1(24,9), 2(24,11)
+        { id: 'k150', definitionId: 'relay_pwr_150a', refDes: 'K1', x: 22, y: 10, rotation: 0 as const, mirrorX: false, mirrorY: false, params: { coilR: 60, vPullIn: 15 } },
+        { id: 'rload1', definitionId: 'res_generic', refDes: 'R1', x: 11, y: 17, rotation: 90 as const, mirrorX: false, mirrorY: false, params: { resistance: 100 } },
+        { id: 'rload2', definitionId: 'res_generic', refDes: 'R2', x: 24, y: 16, rotation: 90 as const, mirrorX: false, mirrorY: false, params: { resistance: 10 } },
+      ],
+      wires: [
+        // Bus +24 V y = 4
+        { id: 'w1', points: [{ x: 4, y: 10 }, { x: 4, y: 4 }, { x: 24, y: 4 }, { x: 24, y: 9 }] },
+        // Bus GND y = 20
+        { id: 'w2', points: [{ x: 4, y: 14 }, { x: 4, y: 20 }, { x: 24, y: 20 }, { x: 24, y: 18 }] },
+        // Alimentar pin 2 (9,7), pin 5 (11,7) y LED 7(+L1) (13,7) desde bus +24 V
+        { id: 'w3', points: [{ x: 9, y: 7 }, { x: 9, y: 4 }] },
+        { id: 'w4', points: [{ x: 11, y: 7 }, { x: 11, y: 4 }] },
+        { id: 'w5', points: [{ x: 13, y: 7 }, { x: 13, y: 4 }] },
+        // Pin 8(-L1) (13,13) a GND; Pin 6 (11,13) a R1(11,15)->(11,19)->GND
+        { id: 'w6', points: [{ x: 13, y: 13 }, { x: 13, y: 20 }] },
+        { id: 'w7', points: [{ x: 11, y: 13 }, { x: 11, y: 15 }] },
+        { id: 'w8', points: [{ x: 11, y: 19 }, { x: 11, y: 20 }] },
+        // Pin 3 (9,13) -> K1 A1(20,9) por y = 14
+        { id: 'w9', points: [{ x: 9, y: 13 }, { x: 9, y: 14 }, { x: 18, y: 14 }, { x: 18, y: 9 }, { x: 20, y: 9 }] },
+        // K1 A2(20,11) a GND
+        { id: 'w10', points: [{ x: 20, y: 11 }, { x: 20, y: 20 }] },
+        // K1 contacto 2 (24,11) -> R2(24,14)->(24,18)->GND
+        { id: 'w11', points: [{ x: 24, y: 11 }, { x: 24, y: 14 }] },
+      ],
+      junctions: [],
+      netLabels: [],
+      texts: [],
+      shapes: [],
+    };
+
+    const sim = new CircuitSimulator();
+    expect(sim.loadCircuit(sheetRock, getDefinitionById)).toHaveLength(0);
+    let fr = sim.runTo(0.01, 100e-6);
+    expect(fr.errors).toHaveLength(0);
+    expect(fr.visualStates['rk']?.led1On).toBe(true);
+    expect(fr.pinVoltages['rload1'][0]).toBeGreaterThan(23);
+    expect(fr.visualStates['k150']?.closed).toBe(true);
+    expect(fr.pinVoltages['rload2'][0]).toBeGreaterThan(23);
+
+    sim.updateLiveState('rk', { pos: 0 });
+    fr = sim.runTo(0.02, 100e-6);
+    expect(fr.pinVoltages['rload1'][0]).toBeLessThan(0.2);
+    expect(fr.visualStates['k150']?.closed).toBe(false);
+    expect(fr.pinVoltages['rload2'][0]).toBeLessThan(0.2);
+  });
+
+  it('21. Cruces de cables en + sin nodo automático (incluyendo tramos colineales) vs unión real en T', () => {
+    // 1) Cable horizontal dibujado en 2 tramos que se encuentran en (10, 6) + cable vertical cruzándolo por (10, 6):
+    // NO debe crear nodo ni conectar eléctricamente las dos líneas.
+    const crossSheet: Sheet = {
+      id: 'sc',
+      name: 'Cross',
+      number: 1,
+      components: [
+        { id: 'v1', definitionId: 'vsrc_dc', refDes: 'V1', x: 4, y: 6, rotation: 0 as const, mirrorX: false, mirrorY: false, params: { voltage: 24 } },
+        { id: 'v2', definitionId: 'vsrc_dc', refDes: 'V2', x: 10, y: 2, rotation: 0 as const, mirrorX: false, mirrorY: false, params: { voltage: 5 } },
+        { id: 'gnd', definitionId: 'gnd', refDes: 'GND', x: 4, y: 12, rotation: 0 as const, mirrorX: false, mirrorY: false, params: {} },
+      ],
+      wires: [
+        // Tramo horizontal 1: (6,6)->(10,6) y Tramo horizontal 2: (10,6)->(16,6)
+        { id: 'wh1', points: [{ x: 6, y: 6 }, { x: 10, y: 6 }] },
+        { id: 'wh2', points: [{ x: 10, y: 6 }, { x: 16, y: 6 }] },
+        // Cable vertical que cruza por (10, 6): (10,4)->(10,10)
+        { id: 'wv', points: [{ x: 10, y: 4 }, { x: 10, y: 10 }] },
+      ],
+      junctions: [],
+      netLabels: [],
+      texts: [],
+      shapes: [],
+    };
+    const nl = extractNetlist(crossSheet, getDefinitionById);
+    expect(nl.wireNodes['wh1']).toBe(nl.wireNodes['wh2']);
+    expect(nl.wireNodes['wh1']).not.toBe(nl.wireNodes['wv']);
+    expect(nl.computedJunctions.some((j) => j.x === 10 && j.y === 6)).toBe(false);
+
+    // 2) Unión real en T: w_branch termina en (12, 6) sobre wh2 -> SÍ debe conectarse y dibujar nodo
+    const tSheet: Sheet = {
+      ...crossSheet,
+      wires: [
+        ...crossSheet.wires,
+        { id: 'wt', points: [{ x: 12, y: 6 }, { x: 12, y: 10 }] },
+      ],
+    };
+    const nlT = extractNetlist(tSheet, getDefinitionById);
+    expect(nlT.wireNodes['wt']).toBe(nlT.wireNodes['wh2']);
+    expect(nlT.computedJunctions.some((j) => j.x === 12 && j.y === 6)).toBe(true);
+
+    // 3) mergeCollinearWire fusiona tramos continuos pero respeta puntos protegidos (ej. pines)
+    const mergedFree = mergeCollinearWire(
+      [{ id: 'w1', points: [{ x: 2, y: 6 }, { x: 10, y: 6 }] }],
+      [{ x: 10, y: 6 }, { x: 16, y: 6 }],
+      false,
+      'w2',
+      new Set()
+    );
+    expect(mergedFree).toHaveLength(1);
+    expect(mergedFree[0].points).toEqual([{ x: 2, y: 6 }, { x: 16, y: 6 }]);
+
+    const notMergedPin = mergeCollinearWire(
+      [{ id: 'w1', points: [{ x: 2, y: 6 }, { x: 10, y: 6 }] }],
+      [{ x: 10, y: 6 }, { x: 16, y: 6 }],
+      false,
+      'w2',
+      new Set(['100,60'])
+    );
+    expect(notMergedPin).toHaveLength(2);
+
+    // 4) Una unión explícita en el cruce en + SÍ conecta ambos cables y dibuja el nodo
+    const explicitCrossSheet: Sheet = {
+      ...crossSheet,
+      junctions: [{ x: 10, y: 6 }],
+    };
+    const nlExplicit = extractNetlist(explicitCrossSheet, getDefinitionById);
+    expect(nlExplicit.wireNodes['wh1']).toBe(nlExplicit.wireNodes['wv']);
+    expect(nlExplicit.computedJunctions.some((j) => j.x === 10 && j.y === 6)).toBe(true);
+  });
+
+  it('22. Coherencia entre vista previa de símbolos y características del dispositivo (sin params explícitos)', () => {
+    const captureTexts = (defId: string): string[] => {
+      const def = getDefinitionById(defId);
+      expect(def, `Falta definición ${defId}`).toBeDefined();
+      const texts: string[] = [];
+      const noop = () => {};
+      const mockCtx = {
+        save: noop,
+        restore: noop,
+        beginPath: noop,
+        closePath: noop,
+        moveTo: noop,
+        lineTo: noop,
+        arc: noop,
+        quadraticCurveTo: noop,
+        bezierCurveTo: noop,
+        stroke: noop,
+        fill: noop,
+        strokeRect: noop,
+        fillRect: noop,
+        setLineDash: noop,
+        fillText: (text: string) => {
+          texts.push(String(text));
+        },
+        strokeStyle: '',
+        fillStyle: '',
+        lineWidth: 1,
+        lineCap: 'round',
+        lineJoin: 'round',
+        font: '',
+        textAlign: 'left',
+        textBaseline: 'middle',
+      } as unknown as CanvasRenderingContext2D;
+
+      drawComponentSymbol(mockCtx, def!, {
+        standard: 'IEC',
+        strokeColor: '#ffffff',
+        unitPx: 20,
+      });
+      return texts;
+    };
+
+    const p400 = captureTexts('sensor_press_400bar');
+    expect(p400).toContain('0..400bar / 4-20mA');
+    expect(p400).toContain('200 bar');
+    expect(p400.some((t) => t.includes('-50..150'))).toBe(false);
+
+    const p25 = captureTexts('sensor_press_2_5bar');
+    expect(p25).toContain('0..2.5bar / 4-20mA');
+    expect(p25).toContain('1.2 bar');
+
+    const tTemp = captureTexts('sensor_temp_4_20ma');
+    expect(tTemp).toContain('-50..150°C / 4-20mA');
+    expect(tTemp).toContain('20 °C');
+
+    const tsw = captureTexts('tsw_92_87c');
+    expect(tsw).toContain('≥92°C');
+    expect(tsw).toContain('NA');
+
+    const pswNc = captureTexts('psw_0_5bar_nc');
+    expect(pswNc).toContain('<0.5bar');
+    expect(pswNc).toContain('NC');
+
+    const oilNpn = captureTexts('sensor_level_oil_npn');
+    expect(oilNpn).toContain('ACEITE / PTO');
+    expect(oilNpn).toContain('NPN');
+
+    const ctrlHyd = captureTexts('ctrl_mobile_hyd');
+    expect(ctrlHyd).toContain('VREF 10V');
   });
 });

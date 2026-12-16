@@ -4,7 +4,7 @@
  */
 
 import { createEmptyProject } from '../core/serialization';
-import type { ComponentInstance, Project, ScopeConfig, Wire } from '../core/types';
+import type { ComponentInstance, Point, Project, ScopeConfig, Wire } from '../core/types';
 import { buildDefaultParams, getDefinitionById } from '../library/registry';
 
 export interface ExampleCircuit {
@@ -52,11 +52,13 @@ function buildProject(
   title: string,
   components: ComponentInstance[],
   wires: Wire[],
-  scopes: ScopeConfig[] = []
+  scopes: ScopeConfig[] = [],
+  junctions: Point[] = []
 ): Project {
   const proj = createEmptyProject(title);
   proj.sheets[0].components = components;
   proj.sheets[0].wires = wires;
+  proj.sheets[0].junctions = junctions;
   proj.scopes = scopes;
   return proj;
 }
@@ -354,7 +356,8 @@ export const EXAMPLE_CIRCUITS: ExampleCircuit[] = [
             iScale: 5,
             timeWindowMs: 2,
           },
-        ]
+        ],
+        [{ x: 15, y: 17 }]
       ),
   },
 
@@ -1299,6 +1302,239 @@ export const EXAMPLE_CIRCUITS: ExampleCircuit[] = [
             timeWindowMs: 40,
           },
         ]
+      ),
+  },
+  {
+    id: 'industrial_diagnostic_bench',
+    name: '30. Banco de Sensores, Relés y Conversor 24V/12V',
+    category: 'Controladores Industriales y Móviles',
+    description:
+      'Banco integrado de diagnóstico 24 VDC con sensor de presión 0–400 bar (4–20 mA), nivel combustible 0–10 V, proximidad inductiva PNP, termostato 92/87 °C, relé doble DPDT y conversor DC-DC 24 V/12 V.',
+    dt: 50e-6,
+    stepsPerFrame: 20,
+    build: () =>
+      buildProject(
+        'Banco de Sensores, Relés y Conversor 24V / 12V',
+        [
+          makeComp('v24', 'vsrc_dc', 'V24', 4, 12, { voltage: 24 }),
+          makeComp('gnd1', 'gnd', 'GND', 4, 22),
+          makeComp('pt1', 'sensor_press_400bar', 'PT1', 12, 6, { value: 200, minVal: 0, maxVal: 400 }),
+          makeComp('rsh', 'res_generic', 'R_SH', 11, 11, { resistance: 250 }, 90),
+          makeComp('fl1', 'sensor_fuel_0_10v', 'LT1', 20, 7, { value: 50 }),
+          makeComp('vm_fuel', 'inst_voltmeter', 'VM_F', 20, 13, {}, 90),
+          makeComp('px1', 'sensor_prox_15mm', 'B_PX', 28, 7, { active: true }),
+          makeComp('ts1', 'tsw_92_87c', 'TH1', 35, 7, { value: 95, closeAt: 92, openAt: 87 }),
+          makeComp('k1', 'relay_dpdt_24v', 'K1', 31, 14, { coilR: 600, vPullIn: 16 }),
+          makeComp('dc1', 'dcdc_24v_12v', 'A_DC', 14, 18, { vOut: 12, vMinIn: 18 }),
+          makeComp('h12', 'lamp_12v', 'H12', 20, 18, { resistance: 24, vNominal: 12 }),
+        ],
+        [
+          // Bus +24 V superior (y=3)
+          makeWire('w_bus24', [[4, 10], [4, 3], [35, 3]]),
+          makeWire('w_gnd_bus', [[4, 14], [4, 22], [35, 22]]),
+          // PT1 0-400 bar: Pin1(13,8) a +24V, Pin2(11,8) a R_SH(11,9)->(11,13)->GND
+          makeWire('w_pt1_p', [[13, 8], [14, 8], [14, 3]]),
+          makeWire('w_pt1_m', [[11, 8], [11, 9]]),
+          makeWire('w_rsh_g', [[11, 13], [11, 22]]),
+          // LT1 Combustible: Pin1(20,5) a +24V, Pin2(18,9) a GND, Pin3(20,9) a VM_F(20,11)-(20,15)->GND
+          makeWire('w_fl_p', [[20, 5], [20, 3]]),
+          makeWire('w_fl_g', [[18, 9], [17, 9], [17, 22]]),
+          makeWire('w_fl_o', [[20, 9], [20, 11]]),
+          makeWire('w_vm_g', [[20, 15], [20, 16], [17, 16]]),
+          // Proximidad B_PX: Pin1(27,5) a +24V, Pin3(29,5) a GND, Pin4(28,9) a K1 bobina A1(28,13)
+          makeWire('w_px_p', [[27, 5], [27, 3]]),
+          makeWire('w_px_g', [[29, 5], [30, 5], [30, 22]]),
+          makeWire('w_px_o', [[28, 9], [28, 13]]),
+          // Termostato TH1: Pin1(35,5) a +24V, Pin2(35,9) a K1 A2/referencia
+          makeWire('w_k1_a2', [[28, 15], [28, 22]]),
+          makeWire('w_th_p', [[35, 5], [35, 3]]),
+          makeWire('w_th_c', [[35, 9], [35, 14], [32, 14]]),
+          makeWire('w_th_g', [[32, 12], [32, 22]]),
+          // Conversor DC-DC 24V/12V: 24V+(12,17), 24V-(12,19), 12V+(16,17)->H12(18,18), 12V-(16,19)->H12(22,18)
+          makeWire('w_dc_vp', [[12, 17], [9, 17], [9, 3]]),
+          makeWire('w_dc_vn', [[12, 19], [9, 19], [9, 22]]),
+          makeWire('w_dc_12p', [[16, 17], [18, 17], [18, 18]]),
+          makeWire('w_dc_12n', [[16, 19], [16, 20], [22, 20], [22, 18]]),
+        ],
+        [
+          {
+            id: 'sc-bench-fuel',
+            title: 'LT1 Nivel Combustible (0–10 V)',
+            componentId: 'fl1',
+            showVoltage: true,
+            showCurrent: false,
+            xyMode: false,
+            autoScale: true,
+            vScale: 5,
+            iScale: 0.05,
+            timeWindowMs: 40,
+          },
+          {
+            id: 'sc-bench-dcdc',
+            title: 'H12 Carga 12 V desde Conversor DC-DC',
+            componentId: 'h12',
+            showVoltage: true,
+            showCurrent: true,
+            xyMode: false,
+            autoScale: true,
+            vScale: 5,
+            iScale: 0.5,
+            timeWindowMs: 40,
+          },
+        ]
+      ),
+  },
+
+  // 31. PLC-400 (Perfil S7-400): Arranque/Paro + TON 2s en Ladder (KOP/LAD)
+  {
+    id: 'plc_s7_400_motor_ladder',
+    name: '31. PLC-400 (Perfil S7-400): Arranque/Paro Motor en Ladder',
+    category: 'Controladores y PLCs Industriales',
+    description:
+      'PLC modular perfil S7-400 alimentado a 24 VDC con pulsadores en I0.0/I0.1 y lógica Ladder (enclavamiento Q0.0 + TON 2s hacia Q0.1).',
+    dt: 500e-6,
+    stepsPerFrame: 20,
+    build: () =>
+      buildProject(
+        'PLC-400 (Perfil S7-400) — Arranque / Paro en Ladder',
+        [
+          makeComp('v24', 'vsrc_dc', 'V24', 4, 14, { voltage: 24 }),
+          makeComp('gnd1', 'gnd', 'GND', 4, 24),
+          makeComp('pb_start', 'pushbutton_no', 'S_MARCHA', 8, 7, { closed: false }),
+          makeComp('pb_stop', 'pushbutton_no', 'S_PARO', 8, 9, { closed: false }),
+          makeComp('plc1', 'plc_s7_400', 'PLC1', 18, 12, {
+            execMode: 'web_ladder',
+            cpuRun: true,
+            scanTimeMs: 10,
+          }),
+          makeComp('r_motor', 'res_generic', 'KM_MOTOR', 28, 10, { resistance: 48 }, 90),
+          makeComp('r_alarm', 'res_generic', 'H_AUX', 32, 12, { resistance: 120 }, 90),
+        ],
+        [
+          makeWire('w_p24', [[4, 12], [4, 2], [18, 2], [18, 3]]),
+          makeWire('w_gnd', [[4, 16], [4, 24], [18, 24], [18, 21]]),
+          makeWire('w_pb1_a', [[4, 7], [6, 7]]),
+          makeWire('w_pb1_b', [[10, 7], [12, 7]]),
+          makeWire('w_pb2_a', [[4, 9], [6, 9]]),
+          makeWire('w_pb2_b', [[10, 9], [12, 9]]),
+          makeWire('w_q0', [[24, 8], [28, 8]]),
+          makeWire('w_q0_g', [[28, 12], [28, 24], [18, 24]]),
+          makeWire('w_q1', [[24, 10], [32, 10]]),
+          makeWire('w_q1_g', [[32, 14], [32, 24], [28, 24]]),
+        ],
+        [
+          {
+            id: 'sc-plc400-q0',
+            title: 'Q0.0 Salida Motor PLC-400',
+            componentId: 'r_motor',
+            showVoltage: true,
+            showCurrent: true,
+            xyMode: false,
+            autoScale: true,
+            vScale: 10,
+            iScale: 0.5,
+            timeWindowMs: 200,
+          },
+        ]
+      ),
+  },
+
+  // 32. PLC-1500 (Perfil S7-1500): Lazo 4-20 mA + FC105 en SCL
+  {
+    id: 'plc_s7_1500_hyd_scl',
+    name: '32. PLC-1500: Control Hidráulico 4–20 mA en SCL (FC105)',
+    category: 'Controladores y PLCs Industriales',
+    description:
+      'PLC modular perfil S7-1500 leyendo transmisor PT-400BAR (4–20 mA) en IW64, escalando a 0..400 bar en SCL con FC105 y comandando Q0.0 + salida analógica QW80.',
+    dt: 500e-6,
+    stepsPerFrame: 20,
+    build: () =>
+      buildProject(
+        'PLC-1500 — Control Analógico 4–20 mA en SCL',
+        [
+          makeComp('v24', 'vsrc_dc', 'V24', 4, 14, { voltage: 24 }),
+          makeComp('gnd1', 'gnd', 'GND', 4, 24),
+          makeComp('pt1', 'sensor_press_400bar', 'B1', 8, 10, { value: 220 }),
+          makeComp('plc1', 'plc_s7_1500', 'PLC1', 18, 12, {
+            execMode: 'web_scl',
+            cpuRun: true,
+            scanTimeMs: 10,
+            plcScl:
+              'MD0 := FC105(IN := IW64, LO_LIM := 0.0, HI_LIM := 400.0);\nQ0.0 := MD0 >= 150.0;\nQW80 := IW64;\nQW82 := IW64;',
+          }),
+          makeComp('r_sol', 'res_generic', 'Y_VALV', 28, 9, { resistance: 48 }, 90),
+          makeComp('vm_ao', 'inst_voltmeter', 'VM_AO', 28, 17, {}, 90),
+        ],
+        [
+          makeWire('w_p24', [[4, 12], [4, 2], [18, 2], [18, 3]]),
+          makeWire('w_gnd', [[4, 16], [4, 24], [18, 24], [18, 21]]),
+          makeWire('w_pt_p', [[9, 12], [9, 2]]),
+          makeWire('w_pt_out', [[7, 12], [7, 15], [12, 15]]),
+          makeWire('w_q0', [[24, 7], [28, 7]]),
+          makeWire('w_q0_g', [[28, 11], [28, 24], [18, 24]]),
+          makeWire('w_ao', [[24, 15], [28, 15]]),
+          makeWire('w_ao_g', [[28, 19], [28, 24]]),
+        ],
+        [
+          {
+            id: 'sc-plc1500-ao',
+            title: 'QW80 Salida Analógica 0–10 V',
+            componentId: 'vm_ao',
+            showVoltage: true,
+            showCurrent: false,
+            xyMode: false,
+            autoScale: true,
+            vScale: 5,
+            iScale: 0.1,
+            timeWindowMs: 200,
+          },
+        ]
+      ),
+  },
+
+  // 33. Banco Online STEP 7 / TIA Portal (PLC-400 + Puente Local)
+  {
+    id: 'plc_s7_400_online_bridge',
+    name: '33. PLC-400: Banco Online STEP 7 / TIA Portal',
+    category: 'Controladores y PLCs Industriales',
+    description:
+      'Estación PLC-400 preconfigurada en modo Online Externo para conectar con `npm run bridge` (Simulador S7 de prueba, S7comm STEP 7/PLCSIM, Modbus TCP u OPC UA).',
+    dt: 500e-6,
+    stepsPerFrame: 20,
+    build: () =>
+      buildProject(
+        'PLC-400 — Banco de Conexión Online STEP 7 / TIA Portal',
+        [
+          makeComp('v24', 'vsrc_dc', 'V24', 4, 14, { voltage: 24 }),
+          makeComp('gnd1', 'gnd', 'GND', 4, 24),
+          makeComp('pb_start', 'pushbutton_no', 'S_ON', 8, 7, { closed: false }),
+          makeComp('pb_stop', 'pushbutton_no', 'S_OFF', 8, 9, { closed: false }),
+          makeComp('pt1', 'sensor_press_400bar', 'B_P400', 8, 13, { value: 260 }),
+          makeComp('plc1', 'plc_s7_400', 'PLC_ONLINE', 18, 12, {
+            execMode: 'online_bridge',
+            bridgeDriver: 'mock_s7',
+            bridgeUrl: 'ws://127.0.0.1:8765',
+            cpuRun: true,
+            scanTimeMs: 10,
+          }),
+          makeComp('r_q0', 'res_generic', 'KM_Q0', 28, 10, { resistance: 48 }, 90),
+          makeComp('r_q1', 'res_generic', 'ALM_Q1', 32, 12, { resistance: 120 }, 90),
+        ],
+        [
+          makeWire('w_p24', [[4, 12], [4, 2], [18, 2], [18, 3]]),
+          makeWire('w_gnd', [[4, 16], [4, 24], [18, 24], [18, 21]]),
+          makeWire('w_pb1_a', [[4, 7], [6, 7]]),
+          makeWire('w_pb1_b', [[10, 7], [12, 7]]),
+          makeWire('w_pb2_a', [[4, 9], [6, 9]]),
+          makeWire('w_pb2_b', [[10, 9], [12, 9]]),
+          makeWire('w_pt_p', [[9, 15], [10, 15], [10, 2]]),
+          makeWire('w_pt_out', [[7, 15], [12, 15]]),
+          makeWire('w_q0', [[24, 8], [28, 8]]),
+          makeWire('w_q0_g', [[28, 12], [28, 24], [18, 24]]),
+          makeWire('w_q1', [[24, 10], [32, 10]]),
+          makeWire('w_q1_g', [[32, 14], [32, 24], [28, 24]]),
+        ],
+        []
       ),
   },
 ];

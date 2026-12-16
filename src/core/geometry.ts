@@ -3,7 +3,9 @@
  * 1 unidad de rejilla = 20 px = 0.1 in / 2.54 mm por defecto.
  */
 
-import type { ComponentDefinition, ComponentInstance, Point, Rotation, Wire } from './types';
+import { getControllerLayout } from './controllerLayout';
+import { getPlcLayout } from '../plc/layout';
+import type { ComponentDefinition, ComponentInstance, PinDef, Point, Rotation, Wire } from './types';
 
 /**
  * Transforma un punto local de un componente a coordenadas absolutas de rejilla,
@@ -47,13 +49,29 @@ export function transformLocalPoint(
 }
 
 /**
+ * Devuelve los pines efectivos de una instancia (soporta pines dinámicos en controladores industriales).
+ */
+export function getEffectivePins(
+  comp: ComponentInstance,
+  def: ComponentDefinition
+): PinDef[] {
+  if (def.modelType === 'industrial_controller') {
+    return getControllerLayout(comp.params).pins;
+  }
+  if (def.modelType === 'plc_modular') {
+    return getPlcLayout(comp.params, def.fixedParams).pins;
+  }
+  return def.pins;
+}
+
+/**
  * Devuelve las posiciones absolutas de todos los pines de una instancia de componente.
  */
 export function getComponentPinPositions(
   comp: ComponentInstance,
   def: ComponentDefinition
 ): Point[] {
-  return def.pins.map((pin) =>
+  return getEffectivePins(comp, def).map((pin) =>
     transformLocalPoint(pin.x, pin.y, comp.x, comp.y, comp.rotation, comp.mirrorX, comp.mirrorY)
   );
 }
@@ -178,4 +196,126 @@ export function computeWireJumps(
     }
   }
   return jumps;
+}
+
+/**
+ * Simplifica una polilínea eliminando puntos repetidos consecutivos y vértices
+ * intermedios colineales que continúan en línea recta en el mismo sentido.
+ */
+export function simplifyPolyline(points: Point[]): Point[] {
+  const dedup: Point[] = [];
+  for (const pt of points) {
+    const prev = dedup[dedup.length - 1];
+    if (!prev || Math.hypot(pt.x - prev.x, pt.y - prev.y) > 1e-4) {
+      dedup.push({ x: pt.x, y: pt.y });
+    }
+  }
+  if (dedup.length <= 2) return dedup;
+
+  const out: Point[] = [dedup[0]];
+  for (let i = 1; i < dedup.length - 1; i++) {
+    const a = out[out.length - 1];
+    const b = dedup[i];
+    const c = dedup[i + 1];
+    const d1x = b.x - a.x;
+    const d1y = b.y - a.y;
+    const d2x = c.x - b.x;
+    const d2y = c.y - b.y;
+    const len1 = Math.hypot(d1x, d1y);
+    const len2 = Math.hypot(d2x, d2y);
+    if (len1 > 1e-4 && len2 > 1e-4) {
+      const dot = (d1x / len1) * (d2x / len2) + (d1y / len1) * (d2y / len2);
+      if (dot > 0.999) {
+        continue;
+      }
+    }
+    out.push(b);
+  }
+  out.push(dedup[dedup.length - 1]);
+  return out;
+}
+
+/**
+ * Fusiona un cable nuevo con tramos existentes cuando continúa desde un extremo libre
+ * (no protegido por pin, unión explícita o etiqueta) sin crear nodos fantasma en cruces.
+ */
+export function mergeCollinearWire(
+  existingWires: Wire[],
+  newPoints: Point[],
+  isBus: boolean,
+  newId: string,
+  protectedKeys: Set<string>
+): Wire[] {
+  let mergedPts = simplifyPolyline(newPoints);
+  if (mergedPts.length < 2) return existingWires;
+
+  const endpointCounts = new Map<string, number>();
+  for (const w of existingWires) {
+    if (w.points.length < 2) continue;
+    const kStart = pointKey(w.points[0]);
+    const kEnd = pointKey(w.points[w.points.length - 1]);
+    endpointCounts.set(kStart, (endpointCounts.get(kStart) ?? 0) + 1);
+    if (kEnd !== kStart) {
+      endpointCounts.set(kEnd, (endpointCounts.get(kEnd) ?? 0) + 1);
+    }
+  }
+
+  let wires = existingWires.slice();
+  let changed = true;
+  while (changed) {
+    changed = false;
+    const startKey = pointKey(mergedPts[0]);
+    const endKey = pointKey(mergedPts[mergedPts.length - 1]);
+
+    for (let i = 0; i < wires.length; i++) {
+      const w = wires[i];
+      if (Boolean(w.isBus) !== Boolean(isBus) || w.points.length < 2) continue;
+      const wStartKey = pointKey(w.points[0]);
+      const wEndKey = pointKey(w.points[w.points.length - 1]);
+
+      if (
+        startKey === wEndKey &&
+        !protectedKeys.has(startKey) &&
+        (endpointCounts.get(wEndKey) ?? 0) === 1
+      ) {
+        mergedPts = simplifyPolyline([...w.points, ...mergedPts.slice(1)]);
+        wires.splice(i, 1);
+        changed = true;
+        break;
+      }
+      if (
+        startKey === wStartKey &&
+        !protectedKeys.has(startKey) &&
+        (endpointCounts.get(wStartKey) ?? 0) === 1
+      ) {
+        mergedPts = simplifyPolyline([...w.points.slice().reverse(), ...mergedPts.slice(1)]);
+        wires.splice(i, 1);
+        changed = true;
+        break;
+      }
+      if (
+        endKey === wStartKey &&
+        !protectedKeys.has(endKey) &&
+        (endpointCounts.get(wStartKey) ?? 0) === 1
+      ) {
+        mergedPts = simplifyPolyline([...mergedPts, ...w.points.slice(1)]);
+        wires.splice(i, 1);
+        changed = true;
+        break;
+      }
+      if (
+        endKey === wEndKey &&
+        !protectedKeys.has(endKey) &&
+        (endpointCounts.get(wEndKey) ?? 0) === 1
+      ) {
+        mergedPts = simplifyPolyline([...mergedPts, ...w.points.slice().reverse().slice(1)]);
+        wires.splice(i, 1);
+        changed = true;
+        break;
+      }
+    }
+  }
+
+  wires.push({ id: newId, points: mergedPts, isBus });
+  return wires;
 }

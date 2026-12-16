@@ -16,9 +16,41 @@ import {
   Trash2,
 } from 'lucide-react';
 import { useAppStore } from '../editor/store';
-import { getDefinitionById } from '../library/registry';
+import { buildDefaultParams, getDefinitionById } from '../library/registry';
 import { renderSchematicCanvas } from '../render/canvasRenderer';
 import { drawComponentSymbol } from '../symbols/drawSymbol';
+
+const VIRTUAL_INSTRUMENT_IDS = [
+  'inst_oscilloscope',
+  'inst_logic_analyzer',
+  'inst_multimeter',
+  'inst_voltmeter',
+  'inst_voltmeter_ac',
+  'inst_ammeter',
+  'inst_ammeter_ac',
+  'inst_wattmeter',
+  'inst_ohmmeter',
+  'inst_freq_counter',
+  'inst_sig_gen',
+  'inst_pwm_gen',
+  'probe_voltage',
+  'probe_current',
+  'inst_testpoint',
+];
+
+const TERMINAL_IDS = ['gnd', 'gnd_chassis', 'vcc_5v', 'vcc_12v', 'vcc_24v', 'term_io'];
+
+const GENERATOR_IDS = [
+  'vsrc_dc',
+  'vsrc_ac',
+  'vsrc_pwm',
+  'vsrc_3phase',
+  'vsrc_funcgen',
+  'vsrc_pulse',
+  'isrc_dc',
+  'inst_sig_gen',
+  'inst_pwm_gen',
+];
 
 export const LeftDock: React.FC = () => {
   const project = useAppStore((s) => s.project);
@@ -41,9 +73,60 @@ export const LeftDock: React.FC = () => {
 
   const overviewRef = useRef<HTMLCanvasElement | null>(null);
   const draggingOverview = useRef(false);
+  const listRef = useRef<HTMLDivElement | null>(null);
+  const itemRefs = useRef<Record<string, HTMLDivElement | null>>({});
 
   const selectedDef = selectedDeviceId ? getDefinitionById(selectedDeviceId) : undefined;
-  const showDevicePreview = mode === 'component' && Boolean(selectedDef);
+  const isPlacementMode =
+    mode === 'component' ||
+    mode === 'instrument' ||
+    mode === 'terminal' ||
+    mode === 'generator' ||
+    mode === 'probeV' ||
+    mode === 'probeI';
+  const showDevicePreview = isPlacementMode && Boolean(selectedDef);
+
+  const listTitle =
+    mode === 'instrument'
+      ? 'INSTRUMENTOS'
+      : mode === 'terminal'
+        ? 'TERMINALES'
+        : mode === 'generator'
+          ? 'GENERADORES'
+          : 'DEVICES';
+
+  const activeListIds =
+    mode === 'instrument'
+      ? VIRTUAL_INSTRUMENT_IDS
+      : mode === 'terminal'
+        ? TERMINAL_IDS
+        : mode === 'generator'
+          ? GENERATOR_IDS
+          : project.devicesPalette;
+
+  const isCustomPalette = listTitle === 'DEVICES';
+  const validListIds = activeListIds.filter((id) => Boolean(getDefinitionById(id)));
+
+  const handleListKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (validListIds.length === 0) return;
+    const curIdx = selectedDeviceId ? validListIds.indexOf(selectedDeviceId) : -1;
+    let nextIdx: number | null = null;
+    if (e.key === 'ArrowDown') {
+      nextIdx = curIdx < 0 ? 0 : Math.min(validListIds.length - 1, curIdx + 1);
+    } else if (e.key === 'ArrowUp') {
+      nextIdx = curIdx < 0 ? 0 : Math.max(0, curIdx - 1);
+    } else if (e.key === 'Home') {
+      nextIdx = 0;
+    } else if (e.key === 'End') {
+      nextIdx = validListIds.length - 1;
+    }
+    if (nextIdx !== null) {
+      e.preventDefault();
+      const nextId = validListIds[nextIdx];
+      setSelectedDeviceId(nextId, !isCustomPalette);
+      itemRefs.current[nextId]?.scrollIntoView({ block: 'nearest' });
+    }
+  };
 
   useEffect(() => {
     const canvas = overviewRef.current;
@@ -69,14 +152,17 @@ export const LeftDock: React.FC = () => {
       ctx.rotate((placementRotation * Math.PI) / 180);
       ctx.scale(placementMirrorX ? -1 : 1, placementMirrorY ? -1 : 1);
       const scale =
-        selectedDef.symbolId === 'industrial_controller'
-          ? 10
-          : selectedDef.pins.length > 6
-            ? 13
-            : 20;
+        selectedDef.symbolId === 'plc_modular'
+          ? 7.5
+          : selectedDef.symbolId === 'industrial_controller'
+            ? 10
+            : selectedDef.pins.length > 6
+              ? 13
+              : 20;
       drawComponentSymbol(ctx, selectedDef, {
         standard: project.settings.standard,
         strokeColor: '#38bdf8',
+        params: buildDefaultParams(selectedDef),
         unitPx: scale,
       });
       ctx.restore();
@@ -174,46 +260,67 @@ export const LeftDock: React.FC = () => {
         />
       </div>
 
-      {/* Selector de Objetos — DEVICES */}
+      {/* Selector de Objetos contextual (DEVICES / INSTRUMENTOS / TERMINALES / GENERADORES) */}
       <div className="dock-section devices-section">
         <div className="dock-title devices-header">
-          <span>DEVICES</span>
-          <button
-            className="pick-p-btn"
-            onClick={() => setPickDialogOpen(true)}
-            title="Elegir Dispositivos (tecla P)"
-          >
-            P
-          </button>
+          <span>{listTitle}</span>
+          {isCustomPalette && (
+            <button
+              className="pick-p-btn"
+              onClick={() => setPickDialogOpen(true)}
+              title="Elegir Dispositivos (tecla P)"
+            >
+              P
+            </button>
+          )}
         </div>
 
-        <div className="devices-list">
-          {project.devicesPalette.map((defId) => {
+        <div
+          ref={listRef}
+          className="devices-list"
+          tabIndex={0}
+          onKeyDown={handleListKeyDown}
+          title="Usa ↑/↓ para recorrer la lista de dispositivos"
+        >
+          {validListIds.map((defId) => {
             const def = getDefinitionById(defId);
             if (!def) return null;
-            const isActive = mode === 'component' && selectedDeviceId === defId;
+            const isActive = isPlacementMode && selectedDeviceId === defId;
             return (
               <div
                 key={defId}
+                ref={(el) => {
+                  itemRefs.current[defId] = el;
+                }}
                 className={`device-item ${isActive ? 'active' : ''}`}
-                onClick={() => setSelectedDeviceId(defId)}
+                onClick={() => {
+                  setSelectedDeviceId(defId, !isCustomPalette);
+                  listRef.current?.focus();
+                }}
                 onContextMenu={(e) => {
+                  if (!isCustomPalette) return;
                   e.preventDefault();
                   removeDeviceFromPalette(defId);
                 }}
-                title={`${def.description} (Clic derecho para quitar de DEVICES)`}
+                title={
+                  isCustomPalette
+                    ? `${def.description} (Clic derecho para quitar de DEVICES)`
+                    : def.description
+                }
               >
                 <span className="device-name">{def.name}</span>
-                <button
-                  className="device-del-btn"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    removeDeviceFromPalette(defId);
-                  }}
-                  title="Quitar de DEVICES"
-                >
-                  <Trash2 size={11} />
-                </button>
+                {isCustomPalette && (
+                  <button
+                    className="device-del-btn"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      removeDeviceFromPalette(defId);
+                    }}
+                    title="Quitar de DEVICES"
+                  >
+                    <Trash2 size={11} />
+                  </button>
+                )}
               </div>
             );
           })}

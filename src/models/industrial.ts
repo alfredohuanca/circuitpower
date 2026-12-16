@@ -3,6 +3,8 @@
  * Implementación propia con continuidad C1 para convergencia robusta en Newton-Raphson.
  */
 
+import type { ControllerIOChannel } from '../core/controllerLayout';
+
 export interface LoopTransmitterResult {
   /** Conductancia equivalente dI/dV (S) */
   gEq: number;
@@ -20,10 +22,6 @@ export interface LoopTransmitterResult {
 
 /**
  * Evaluador de transmisor industrial de 2 hilos en lazo de corriente 4–20 mA (loop-powered).
- * - Regula I(T) = iMin + clamp((value - minVal)/(maxVal - minVal), 0, 1) * (iMax - iMin)
- *   cuando V(L+) - V(OUT) >= vDrop.
- * - Protección contra inversión de polaridad (V <= 0 => bloquea corriente).
- * - Transición suave C1 en 0 < V < vDrop (región de cumplimiento insuficiente).
  */
 export function evalLoopTransmitter420(
   vLoop: number,
@@ -40,26 +38,26 @@ export function evalLoopTransmitter420(
 
   const gLeak = 1e-8;
   const safeVDrop = Math.max(0.5, vDrop);
+  const vStart = safeVDrop * 0.5; // Umbral UVLO (~4 V para vDrop=8 V): apagado ante un óhmetro de 2,5 V
 
   let current = 0;
   let gEq = gLeak;
   let saturated = false;
 
-  if (vLoop <= 0) {
-    // Polaridad inversa o sin alimentación: bloqueado
+  if (vLoop <= vStart) {
     current = gLeak * vLoop;
     gEq = gLeak;
     saturated = true;
   } else if (vLoop < safeVDrop) {
-    // Caída de tensión insuficiente para regular los 4–20 mA: rampa cóncava C1
-    const u = vLoop / safeVDrop;
-    const s = 2 * u - u * u;
-    const dsDv = (2 * (1 - u)) / safeVDrop;
+    const spanV = safeVDrop - vStart;
+    const u = (vLoop - vStart) / spanV;
+    // Transición suave Hermite C1 (derivada nula en vStart y vDrop)
+    const s = 3 * u * u - 2 * u * u * u;
+    const dsDv = (6 * u * (1 - u)) / spanV;
     current = iTarget * s + gLeak * vLoop;
     gEq = iTarget * dsDv + gLeak;
     saturated = true;
   } else {
-    // Zona de regulación activa (lazo alimentado correctamente)
     current = iTarget + gLeak * vLoop;
     gEq = gLeak;
     saturated = false;
@@ -85,7 +83,6 @@ export interface AnalogVoltageSensorResult {
 
 /**
  * Evaluador de sensor analógico ratiométrico / de voltaje 3 hilos (0,2–4,8 V o 0,5–4,5 V).
- * Requiere alimentación >= 4,0 V en V+ respecto a GND para entregar tensión regulada.
  */
 export function evalAnalogVoltageSensor(
   vSupply: number,
@@ -112,29 +109,180 @@ export function evalAnalogVoltageSensor(
   };
 }
 
-export type ControllerControlSource = 'ai_ma' | 'ai_v' | 'in_pwm' | 'in_freq' | 'manual';
+export interface FuelLevel010VResult {
+  gOut: number;
+  iEq: number;
+  vOut: number;
+  powered: boolean;
+  fullContactClosed: boolean;
+}
+
+/**
+ * Evaluador para sensor de nivel de combustible 0–10 VDC de 4 hilos:
+ * - Pin 1: +24 VDC, Pin 2: 0 VDC
+ * - Pin 3: 0–10 VDC (+1 V vacío .. +10 V lleno, 0 V sin alimentación / rotura)
+ * - Pin 4: contacto a 0 V cuando alcanza umbral de llenado
+ */
+export function evalFuelLevel010V(
+  vSupply: number,
+  levelPct: number,
+  vEmpty = 1.0,
+  vFull = 10.0,
+  vMinSupply = 12.0,
+  fullThreshold = 95,
+  rOut = 100
+): FuelLevel010VResult {
+  const norm = Math.max(0, Math.min(1, levelPct / 100));
+  const safeROut = Math.max(1, rOut);
+  const gOut = 1.0 / safeROut;
+  const powered = vSupply >= vMinSupply;
+  const vOut = powered ? vEmpty + norm * (vFull - vEmpty) : 0;
+  const fullContactClosed = powered && levelPct >= fullThreshold;
+
+  return {
+    gOut,
+    iEq: gOut * vOut,
+    vOut,
+    powered,
+    fullContactClosed,
+  };
+}
+
+export type DigitalSensor3WOutputType = 'pnp_pushpull' | 'pnp_open' | 'npn_open';
+
+export interface DigitalSensor3WResult {
+  powered: boolean;
+  rToPos: number;
+  rToNeg: number;
+  outputHigh: boolean;
+}
+
+/**
+ * Evaluador para sensores digitales industriales de 3 hilos a 24 VDC
+ * (inductivos PNP y sensores de nivel PNP/NPN).
+ */
+export function evalDigitalSensor3W(
+  vSupply: number,
+  active: boolean,
+  outputType: DigitalSensor3WOutputType,
+  vMinSupply = 10.0
+): DigitalSensor3WResult {
+  const powered = vSupply >= vMinSupply;
+  const outputHigh = powered && active;
+
+  if (outputType === 'pnp_pushpull') {
+    return outputHigh
+      ? { powered, rToPos: 10, rToNeg: 1e6, outputHigh }
+      : { powered, rToPos: 1e7, rToNeg: 1e4, outputHigh };
+  }
+  if (outputType === 'pnp_open') {
+    return outputHigh
+      ? { powered, rToPos: 10, rToNeg: 1e8, outputHigh }
+      : { powered, rToPos: 1e8, rToNeg: 1e8, outputHigh };
+  }
+  // npn_open: conmuta salida a masa (0 V) cuando activo, circuito abierto en reposo
+  return outputHigh
+    ? { powered, rToPos: 1e8, rToNeg: 10, outputHigh }
+    : { powered, rToPos: 1e8, rToNeg: 1e8, outputHigh };
+}
+
+/**
+ * Evalúa interruptores binarios de proceso de 2 hilos con histéresis
+ * (presostatos NA/NC y termostatos).
+ */
+export function evalThresholdSwitch2W(
+  prevClosed: boolean,
+  initialized: boolean,
+  value: number,
+  closeAt: number,
+  openAt: number,
+  normallyClosed: boolean
+): boolean {
+  const hi = Math.max(closeAt, openAt);
+  const lo = Math.min(closeAt, openAt);
+  if (!normallyClosed) {
+    if (!initialized) return value >= hi;
+    return prevClosed ? value > lo : value >= hi;
+  }
+  if (!initialized) return value < hi;
+  return prevClosed ? value < hi : value <= lo;
+}
+
+export interface DcDcConverterResult {
+  active: boolean;
+  vTarget: number;
+  gOut: number;
+  iEq: number;
+}
+
+/**
+ * Evaluador para conversor de tensión DC-DC regulado 24 V -> 12 V.
+ */
+export function evalDcDcConverter(
+  vIn: number,
+  vOutTarget = 12,
+  vMinIn = 18,
+  rOut = 0.02
+): DcDcConverterResult {
+  const active = vIn >= vMinIn;
+  const vTarget = active ? vOutTarget : Math.max(0, vIn * 0.5);
+  const gOut = 1.0 / Math.max(1e-3, rOut);
+  return {
+    active,
+    vTarget,
+    gOut,
+    iEq: gOut * vTarget,
+  };
+}
+
+export type ControllerControlSource = string;
+
+export interface PwmInChannelState {
+  prevHigh: boolean;
+  highTime: number;
+  cycleTime: number;
+  timeSinceEdge: number;
+  duty: number;
+  freq: number;
+}
+
+export interface FreqInChannelState {
+  prevHigh: boolean;
+  timeSinceEdge: number;
+  hz: number;
+}
+
+export interface PropOutChannelState {
+  targetMa: number;
+  measMa: number;
+  duty: number;
+  intErr: number;
+}
 
 export interface IndustrialControllerState {
   powered: boolean;
   vSupply: number;
+  // Resumen de primer canal por tipo (compatibilidad telemetría y pruebas)
   aiMa: number;
   aiV: number;
   inPwmDuty: number;
   inPwmFreq: number;
   inFreqHz: number;
-  inPwmPrevHigh: boolean;
-  inPwmHighTime: number;
-  inPwmCycleTime: number;
-  inPwmTimeSinceEdge: number;
-  inFreqPrevHigh: boolean;
-  inFreqTimeSinceEdge: number;
   activeCmd: number;
   fault: string;
   doActive: boolean;
   propTargetMa: number;
   propMeasMa: number;
   propDuty: number;
-  propIntErr: number;
+  // Estado completo por canal dinámico (key = channel.id)
+  inputValues: Record<string, number>;
+  inputCmds: Record<string, number>;
+  inputFaults: Record<string, string>;
+  pwmInStates: Record<string, PwmInChannelState>;
+  freqInStates: Record<string, FreqInChannelState>;
+  diStates: Record<string, boolean>;
+  doStates: Record<string, boolean>;
+  propStates: Record<string, PropOutChannelState>;
 }
 
 export function createInitialControllerState(): IndustrialControllerState {
@@ -146,29 +294,28 @@ export function createInitialControllerState(): IndustrialControllerState {
     inPwmDuty: 0,
     inPwmFreq: 0,
     inFreqHz: 0,
-    inPwmPrevHigh: false,
-    inPwmHighTime: 0,
-    inPwmCycleTime: 0,
-    inPwmTimeSinceEdge: 0,
-    inFreqPrevHigh: false,
-    inFreqTimeSinceEdge: 0,
     activeCmd: 0,
     fault: 'SIN ALIM.',
     doActive: false,
     propTargetMa: 0,
     propMeasMa: 0,
     propDuty: 0,
-    propIntErr: 0,
+    inputValues: {},
+    inputCmds: {},
+    inputFaults: {},
+    pwmInStates: {},
+    freqInStates: {},
+    diStates: {},
+    doStates: {},
+    propStates: {},
   };
 }
 
 export interface IndustrialControllerStepParams {
+  channels: ControllerIOChannel[];
   vSup: number;
-  vAiMa: number;
-  vAiV: number;
-  vInPwm: number;
-  vInFreq: number;
-  iLoadOut: number;
+  inputVoltages: Record<string, number>;
+  propLoadCurrents: Record<string, number>;
   t: number;
   dt: number;
   controlSource: ControllerControlSource;
@@ -194,23 +341,17 @@ function clamp01(v: number): number {
 }
 
 /**
- * Avanza un paso de tiempo dt del controlador industrial/móvil:
- * - Alimentación 8–32 VDC con histéresis.
- * - Adquisición simultánea de 4–20 mA, 0,2–4,8 V, entrada PWM (duty + Hz) y entrada de frecuencia (Hz).
- * - Diagnóstico de rotura/fuera de rango en lazos 4–20 mA y sensores 0,2–4,8 V.
- * - Salida digital ON/OFF con histéresis y salida PWM proporcional con control PI de corriente + dither.
+ * Avanza un paso de tiempo dt del controlador industrial/móvil multi-canal.
  */
 export function stepIndustrialController(
   state: IndustrialControllerState,
   cfg: IndustrialControllerStepParams
 ): void {
   const {
+    channels,
     vSup,
-    vAiMa,
-    vAiV,
-    vInPwm,
-    vInFreq,
-    iLoadOut,
+    inputVoltages,
+    propLoadCurrents,
     t,
     dt,
     controlSource,
@@ -234,58 +375,101 @@ export function stepIndustrialController(
   state.vSupply = vSup;
   state.powered = state.powered ? vSup >= vMinSupply - 1.0 : vSup >= vMinSupply;
 
-  // 1. Entrada 4–20 mA (sobre shunt interno)
   const safeShunt = Math.max(10, rShunt);
-  const aiMa = (vAiMa / safeShunt) * 1000;
-  state.aiMa = aiMa;
-  const cmdMa = clamp01((aiMa - 4.0) / 16.0);
-  const faultMa = aiMa < 3.2 || aiMa > 21.5;
+  const inputs = channels.filter((c) => c.side === 'in');
+  const outputs = channels.filter((c) => c.side === 'out');
 
-  // 2. Entrada analógica 0,2–4,8 V (o 0,5–4,5 V)
-  state.aiV = vAiV;
-  const cmdV = clamp01((vAiV - vInMin) / Math.max(1e-3, vInMax - vInMin));
-  const faultV = vAiV < 0.15 || vAiV > 4.85;
+  let firstMa: number | undefined;
+  let firstV: number | undefined;
+  let firstPwmDuty: number | undefined;
+  let firstPwmFreq: number | undefined;
+  let firstFreqHz: number | undefined;
 
-  // 3. Entrada PWM (medición de duty cycle y frecuencia con comparador con histéresis)
-  const pwmHigh = state.inPwmPrevHigh ? vInPwm >= 1.5 : vInPwm > 2.5;
-  state.inPwmCycleTime += dt;
-  if (pwmHigh) state.inPwmHighTime += dt;
-  state.inPwmTimeSinceEdge += dt;
-
-  if (pwmHigh && !state.inPwmPrevHigh) {
-    // Flanco ascendente: calcular periodo y ciclo de trabajo
-    if (state.inPwmCycleTime > 2 * dt) {
-      state.inPwmDuty = clamp01(state.inPwmHighTime / state.inPwmCycleTime);
-      state.inPwmFreq = 1.0 / state.inPwmCycleTime;
+  // 1. Evaluar todos los canales de entrada
+  for (const ch of inputs) {
+    const vIn = inputVoltages[ch.id] ?? 0;
+    if (ch.kind === 'ai_ma') {
+      const ma = (vIn / safeShunt) * 1000;
+      state.inputValues[ch.id] = ma;
+      state.inputCmds[ch.id] = clamp01((ma - 4.0) / 16.0);
+      state.inputFaults[ch.id] = ma < 3.2 || ma > 21.5 ? 'FALLA 4-20mA' : '';
+      if (firstMa === undefined) firstMa = ma;
+    } else if (ch.kind === 'ai_v') {
+      state.inputValues[ch.id] = vIn;
+      state.inputCmds[ch.id] = clamp01((vIn - vInMin) / Math.max(1e-3, vInMax - vInMin));
+      state.inputFaults[ch.id] = vIn < 0.15 || vIn > 4.85 ? 'FALLA 0.2-4.8V' : '';
+      if (firstV === undefined) firstV = vIn;
+    } else if (ch.kind === 'in_pwm') {
+      let ps = state.pwmInStates[ch.id];
+      if (!ps) {
+        ps = { prevHigh: false, highTime: 0, cycleTime: 0, timeSinceEdge: 0, duty: 0, freq: 0 };
+        state.pwmInStates[ch.id] = ps;
+      }
+      const pwmHigh = ps.prevHigh ? vIn >= 1.5 : vIn > 2.5;
+      ps.cycleTime += dt;
+      if (pwmHigh) ps.highTime += dt;
+      ps.timeSinceEdge += dt;
+      if (pwmHigh && !ps.prevHigh) {
+        if (ps.cycleTime > 2 * dt) {
+          ps.duty = clamp01(ps.highTime / ps.cycleTime);
+          ps.freq = 1.0 / ps.cycleTime;
+        }
+        ps.highTime = 0;
+        ps.cycleTime = 0;
+        ps.timeSinceEdge = 0;
+      } else if (!pwmHigh && ps.prevHigh) {
+        ps.timeSinceEdge = 0;
+      } else if (ps.timeSinceEdge > 0.05) {
+        ps.duty = pwmHigh ? 1 : 0;
+        ps.freq = 0;
+      }
+      ps.prevHigh = pwmHigh;
+      state.inputValues[ch.id] = ps.duty;
+      state.inputCmds[ch.id] = clamp01((ps.duty - pwmMin) / Math.max(0.01, pwmMax - pwmMin));
+      state.inputFaults[ch.id] = '';
+      if (firstPwmDuty === undefined) {
+        firstPwmDuty = ps.duty;
+        firstPwmFreq = ps.freq;
+      }
+    } else if (ch.kind === 'in_freq') {
+      let fs = state.freqInStates[ch.id];
+      if (!fs) {
+        fs = { prevHigh: false, timeSinceEdge: 0, hz: 0 };
+        state.freqInStates[ch.id] = fs;
+      }
+      const freqHigh = fs.prevHigh ? vIn >= 1.5 : vIn > 2.5;
+      fs.timeSinceEdge += dt;
+      if (freqHigh && !fs.prevHigh) {
+        if (fs.timeSinceEdge > dt) {
+          const rawF = 1.0 / fs.timeSinceEdge;
+          fs.hz = fs.hz > 0 ? 0.6 * fs.hz + 0.4 * rawF : rawF;
+        }
+        fs.timeSinceEdge = 0;
+      } else if (fs.timeSinceEdge > 0.25) {
+        fs.hz = 0;
+      }
+      fs.prevHigh = freqHigh;
+      state.inputValues[ch.id] = fs.hz;
+      state.inputCmds[ch.id] = clamp01(fs.hz / Math.max(1, freqMax));
+      state.inputFaults[ch.id] = '';
+      if (firstFreqHz === undefined) firstFreqHz = fs.hz;
+    } else if (ch.kind === 'di') {
+      const prev = state.diStates[ch.id] ?? false;
+      const next = prev ? vIn >= 6.0 : vIn >= 12.0;
+      state.diStates[ch.id] = next;
+      state.inputValues[ch.id] = next ? 1 : 0;
+      state.inputCmds[ch.id] = next ? 1 : 0;
+      state.inputFaults[ch.id] = '';
     }
-    state.inPwmHighTime = 0;
-    state.inPwmCycleTime = 0;
-    state.inPwmTimeSinceEdge = 0;
-  } else if (!pwmHigh && state.inPwmPrevHigh) {
-    state.inPwmTimeSinceEdge = 0;
-  } else if (state.inPwmTimeSinceEdge > 0.05) {
-    state.inPwmDuty = pwmHigh ? 1 : 0;
-    state.inPwmFreq = 0;
   }
-  state.inPwmPrevHigh = pwmHigh;
-  const cmdPwm = clamp01((state.inPwmDuty - pwmMin) / Math.max(0.01, pwmMax - pwmMin));
 
-  // 4. Entrada de frecuencia (Hz)
-  const freqHigh = state.inFreqPrevHigh ? vInFreq >= 1.5 : vInFreq > 2.5;
-  state.inFreqTimeSinceEdge += dt;
-  if (freqHigh && !state.inFreqPrevHigh) {
-    if (state.inFreqTimeSinceEdge > dt) {
-      const rawF = 1.0 / state.inFreqTimeSinceEdge;
-      state.inFreqHz = state.inFreqHz > 0 ? 0.6 * state.inFreqHz + 0.4 * rawF : rawF;
-    }
-    state.inFreqTimeSinceEdge = 0;
-  } else if (state.inFreqTimeSinceEdge > 0.25) {
-    state.inFreqHz = 0;
-  }
-  state.inFreqPrevHigh = freqHigh;
-  const cmdFreq = clamp01(state.inFreqHz / Math.max(1, freqMax));
+  state.aiMa = firstMa ?? 0;
+  state.aiV = firstV ?? 0;
+  state.inPwmDuty = firstPwmDuty ?? 0;
+  state.inPwmFreq = firstPwmFreq ?? 0;
+  state.inFreqHz = firstFreqHz ?? 0;
 
-  // 5. Sin alimentación => estado seguro inmediato
+  // 2. Sin alimentación => estado seguro inmediato en todas las salidas
   if (!state.powered) {
     state.fault = 'SIN ALIM.';
     state.activeCmd = 0;
@@ -293,78 +477,92 @@ export function stepIndustrialController(
     state.propTargetMa = 0;
     state.propMeasMa = 0;
     state.propDuty = 0;
-    state.propIntErr = 0;
+    for (const ch of outputs) {
+      if (ch.kind === 'do_onoff') state.doStates[ch.id] = false;
+      if (ch.kind === 'pwm_prop') {
+        state.propStates[ch.id] = { targetMa: 0, measMa: 0, duty: 0, intErr: 0 };
+      }
+    }
     return;
   }
 
-  // 6. Selección de fuente de mando y diagnóstico activo
-  let cmd = 0;
-  let fault = '';
-  switch (controlSource) {
-    case 'ai_ma':
-      if (faultMa) fault = 'FALLA 4-20mA';
-      else cmd = cmdMa;
-      break;
-    case 'ai_v':
-      if (faultV) fault = 'FALLA 0.2-4.8V';
-      else cmd = cmdV;
-      break;
-    case 'in_pwm':
-      cmd = cmdPwm;
-      break;
-    case 'in_freq':
-      cmd = cmdFreq;
-      break;
-    case 'manual':
-      cmd = clamp01(manualCmd);
-      break;
-  }
+  // 3. Resolver comando global según controlSource
+  const resolveSource = (src: string): { cmd: number; fault: string } => {
+    if (src === 'manual') return { cmd: clamp01(manualCmd), fault: '' };
+    const byId = inputs.find((c) => c.id === src);
+    if (byId) {
+      const f = state.inputFaults[byId.id] ?? '';
+      return { cmd: f ? 0 : (state.inputCmds[byId.id] ?? 0), fault: f };
+    }
+    const byKind = inputs.find((c) => c.kind === src);
+    if (byKind) {
+      const f = state.inputFaults[byKind.id] ?? '';
+      return { cmd: f ? 0 : (state.inputCmds[byKind.id] ?? 0), fault: f };
+    }
+    return { cmd: 0, fault: '' };
+  };
 
-  state.fault = fault;
-  state.activeCmd = fault ? 0 : cmd;
+  const globalRes = resolveSource(controlSource);
+  state.fault = globalRes.fault;
+  state.activeCmd = globalRes.cmd;
 
-  if (fault) {
-    state.doActive = false;
-    state.propTargetMa = 0;
-    state.propMeasMa = 0;
-    state.propDuty = 0;
-    state.propIntErr = 0;
-    return;
-  }
-
-  // 7. Salida ON/OFF con histéresis
-  if (state.doActive) {
-    if (state.activeCmd < offThreshold) state.doActive = false;
-  } else if (state.activeCmd >= onThreshold) {
-    state.doActive = true;
-  }
-
-  // 8. Salida PWM proporcional con lazo cerrado de corriente + dither superpuesto
   const safePwmFreq = Math.max(20, pwmFreq);
   const alpha = Math.min(1, dt / (1.0 / safePwmFreq));
-  state.propMeasMa = (1 - alpha) * state.propMeasMa + alpha * (iLoadOut * 1000);
 
-  if (state.activeCmd <= 0.01) {
-    state.propTargetMa = 0;
-    state.propDuty = 0;
-    state.propIntErr = 0;
-    return;
+  let firstDo: boolean | undefined;
+  let firstProp: PropOutChannelState | undefined;
+
+  // 4. Evaluar cada canal de salida independientemente
+  for (const ch of outputs) {
+    const outSrc =
+      ch.sourceId && ch.sourceId !== 'global' ? resolveSource(ch.sourceId) : globalRes;
+
+    if (ch.kind === 'do_onoff') {
+      let cur = state.doStates[ch.id] ?? false;
+      if (outSrc.fault) {
+        cur = false;
+      } else if (cur) {
+        if (outSrc.cmd < offThreshold) cur = false;
+      } else if (outSrc.cmd >= onThreshold) {
+        cur = true;
+      }
+      state.doStates[ch.id] = cur;
+      if (firstDo === undefined) firstDo = cur;
+    } else if (ch.kind === 'pwm_prop') {
+      let ps = state.propStates[ch.id];
+      if (!ps) {
+        ps = { targetMa: 0, measMa: 0, duty: 0, intErr: 0 };
+        state.propStates[ch.id] = ps;
+      }
+      const iLoad = propLoadCurrents[ch.id] ?? 0;
+      ps.measMa = (1 - alpha) * ps.measMa + alpha * (iLoad * 1000);
+
+      if (outSrc.fault || outSrc.cmd <= 0.01) {
+        ps.targetMa = 0;
+        ps.duty = 0;
+        ps.intErr = 0;
+      } else {
+        const iBase = iMinProp + outSrc.cmd * Math.max(0, iMaxProp - iMinProp);
+        const iDither = ditherAmp * Math.sin(2 * Math.PI * ditherFreq * t);
+        const iTarget = Math.max(0, iBase + iDither);
+        ps.targetMa = iTarget * 1000;
+
+        if (Math.abs(iLoad) < 1e-4 && ps.duty > 0.15) {
+          ps.duty = Math.max(0.05, Math.min(0.95, iTarget / Math.max(0.1, iMaxProp)));
+          ps.intErr = 0;
+        } else {
+          const err = iTarget - ps.measMa / 1000;
+          ps.intErr = Math.max(-0.5, Math.min(0.5, ps.intErr + err * dt * 18.0));
+          const dutyFF = Math.max(0, Math.min(0.95, (iTarget * 15.0) / Math.max(10, vSup)));
+          ps.duty = Math.max(0.02, Math.min(0.98, dutyFF + err * 1.2 + ps.intErr));
+        }
+      }
+      if (firstProp === undefined) firstProp = ps;
+    }
   }
 
-  const iBase = iMinProp + state.activeCmd * Math.max(0, iMaxProp - iMinProp);
-  const iDither = ditherAmp * Math.sin(2 * Math.PI * ditherFreq * t);
-  const iTarget = Math.max(0, iBase + iDither);
-  state.propTargetMa = iTarget * 1000;
-
-  // Si la salida está en circuito abierto (sin bobina conectada), mantener duty limpio proporcional
-  if (Math.abs(iLoadOut) < 1e-4 && state.propDuty > 0.15) {
-    state.propDuty = Math.max(0.05, Math.min(0.95, iTarget / Math.max(0.1, iMaxProp)));
-    state.propIntErr = 0;
-    return;
-  }
-
-  const err = iTarget - state.propMeasMa / 1000;
-  state.propIntErr = Math.max(-0.5, Math.min(0.5, state.propIntErr + err * dt * 18.0));
-  const dutyFF = Math.max(0, Math.min(0.95, (iTarget * 15.0) / Math.max(10, vSup)));
-  state.propDuty = Math.max(0.02, Math.min(0.98, dutyFF + err * 1.2 + state.propIntErr));
+  state.doActive = firstDo ?? false;
+  state.propTargetMa = firstProp?.targetMa ?? 0;
+  state.propMeasMa = firstProp?.measMa ?? 0;
+  state.propDuty = firstProp?.duty ?? 0;
 }

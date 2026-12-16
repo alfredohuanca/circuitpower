@@ -3,15 +3,19 @@
  * Integra el layout de Proteus ISIS con el motor interactivo y osciloscopios de Falstad.
  */
 
-import React, { useRef } from 'react';
+import React, { useEffect, useRef } from 'react';
 import { Minimize2, PanelLeftOpen, PanelRightOpen, Pause, Play } from 'lucide-react';
 import { useAppStore } from './editor/store';
 import { useSimulationWorker } from './engine/useSimulationWorker';
+import { getDefinitionById } from './library/registry';
+import { plcBridgeManager } from './plc/bridgeClient';
 import { LeftDock } from './ui/LeftDock';
 import { MenuBar } from './ui/MenuBar';
 import { ModeSelector } from './ui/ModeSelector';
 import { PickDevicesDialog } from './ui/PickDevicesDialog';
+import { PlcIdeDialog } from './ui/PlcIdeDialog';
 import { PropertiesDialog } from './ui/PropertiesDialog';
+import { DatasheetDialog } from './ui/DatasheetDialog';
 import { RightSimPanel } from './ui/RightSimPanel';
 import { SchematicCanvas } from './ui/SchematicCanvas';
 import { ScopeDock } from './ui/ScopeDock';
@@ -19,6 +23,8 @@ import { ScopeDock } from './ui/ScopeDock';
 export const App: React.FC = () => {
   const simCtrl = useSimulationWorker();
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const frame = useAppStore((s) => s.frame);
+  const sheet = useAppStore((s) => s.getActiveSheet());
   const setViewport = useAppStore((s) => s.setViewport);
   const title = useAppStore((s) => s.project.metadata.title);
   const showLeftPanel = useAppStore((s) => s.showLeftPanel);
@@ -29,6 +35,31 @@ export const App: React.FC = () => {
   const setPresentationMode = useAppStore((s) => s.setPresentationMode);
   const running = useAppStore((s) => s.running);
   const setRunning = useAppStore((s) => s.setRunning);
+
+  useEffect(() => {
+    plcBridgeManager.setSimController(simCtrl);
+  }, [simCtrl]);
+
+  // Empujar entradas eléctricas reales hacia cualquier PLC conectado al puente Online
+  useEffect(() => {
+    if (!frame || !running) return;
+    for (const comp of sheet.components) {
+      const def = getDefinitionById(comp.definitionId);
+      if (def?.modelType !== 'plc_modular') continue;
+      if (!plcBridgeManager.getInfo(comp.id).connected) continue;
+      const vs = frame.visualStates[comp.id];
+      if (typeof vs?.memSnapshotJson !== 'string') continue;
+      try {
+        const mem = JSON.parse(vs.memSnapshotJson) as {
+          I?: Record<string, boolean>;
+          IW?: Record<string, number>;
+        };
+        plcBridgeManager.pushInputs(comp.id, mem.I ?? {}, mem.IW ?? {});
+      } catch {
+        // ignore
+      }
+    }
+  }, [frame, running, sheet]);
 
   const handleExportPng = () => {
     const canvas = canvasRef.current;
@@ -108,6 +139,8 @@ export const App: React.FC = () => {
 
       {!presentationMode && <PickDevicesDialog />}
       {!presentationMode && <PropertiesDialog />}
+      {!presentationMode && <PlcIdeDialog simCtrl={simCtrl} />}
+      {!presentationMode && <DatasheetDialog />}
     </div>
   );
 };

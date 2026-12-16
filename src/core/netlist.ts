@@ -43,6 +43,52 @@ class UnionFind {
 }
 
 /**
+ * Identifica puntos donde exactamente 2 extremos de cable se encuentran en línea recta
+ * (colineales y en sentidos opuestos) sin coincidir con un pin, unión explícita o etiqueta.
+ * Sirve para evitar falsas uniones en T cuando otro cable cruza en + por ese punto.
+ */
+export function findCollinearPassThroughKeys(
+  sheet: Sheet,
+  blockedKeys: Set<string>
+): Set<string> {
+  const dirsByKey = new Map<string, { dx: number; dy: number }[]>();
+  const interiorKeys = new Set<string>();
+
+  for (const w of sheet.wires) {
+    if (w.points.length < 2) continue;
+    for (let i = 1; i < w.points.length - 1; i++) {
+      interiorKeys.add(pointKey(w.points[i]));
+    }
+
+    const addEndDir = (pEnd: Point, pOther: Point) => {
+      const dx = pOther.x - pEnd.x;
+      const dy = pOther.y - pEnd.y;
+      const len = Math.hypot(dx, dy);
+      if (len < 1e-4) return;
+      const k = pointKey(pEnd);
+      const list = dirsByKey.get(k) ?? [];
+      list.push({ dx: dx / len, dy: dy / len });
+      dirsByKey.set(k, list);
+    };
+
+    addEndDir(w.points[0], w.points[1]);
+    addEndDir(w.points[w.points.length - 1], w.points[w.points.length - 2]);
+  }
+
+  const out = new Set<string>();
+  for (const [key, dirs] of dirsByKey.entries()) {
+    if (blockedKeys.has(key) || interiorKeys.has(key)) continue;
+    if (dirs.length === 2) {
+      const [d0, d1] = dirs;
+      if (Math.abs(d0.dx + d1.dx) < 1e-3 && Math.abs(d0.dy + d1.dy) < 1e-3) {
+        out.add(key);
+      }
+    }
+  }
+  return out;
+}
+
+/**
  * Extrae el netlist eléctrico de una hoja.
  */
 export function extractNetlist(
@@ -165,6 +211,12 @@ export function extractNetlist(
     for (const idx of list) labelIndexSet.add(idx);
   }
 
+  const blockedKeys = new Set<string>();
+  for (const idx of pinIndexSet) blockedKeys.add(pointKey(pointsList[idx]));
+  for (const idx of explicitJSet) blockedKeys.add(pointKey(pointsList[idx]));
+  for (const idx of labelIndexSet) blockedKeys.add(pointKey(pointsList[idx]));
+  const passThroughKeys = findCollinearPassThroughKeys(sheet, blockedKeys);
+
   for (const wire of sheet.wires) {
     const wIndices = wirePointIndices[wire.id];
     for (let seg = 0; seg < wire.points.length - 1; seg++) {
@@ -173,15 +225,17 @@ export function extractNetlist(
       for (let pIdx = 0; pIdx < pointsList.length; pIdx++) {
         const pt = pointsList[pIdx];
         if (!isPointOnSegment(pt, a, b, false)) continue;
-        // Conectar si es pin, extremo de otro cable, unión explícita o etiqueta de red
+        const ptKey = pointKey(pt);
+        const isTerminalEnd = wireEndPointSet.has(pIdx) && !passThroughKeys.has(ptKey);
+        // Conectar si es pin, extremo terminal de otro cable (unión T real), unión explícita o etiqueta de red
         if (
           pinIndexSet.has(pIdx) ||
-          wireEndPointSet.has(pIdx) ||
+          isTerminalEnd ||
           explicitJSet.has(pIdx) ||
           labelIndexSet.has(pIdx)
         ) {
           uf.union(wIndices[seg], pIdx);
-          tJunctionKeys.add(pointKey(pt));
+          tJunctionKeys.add(ptKey);
         }
       }
     }
@@ -259,7 +313,8 @@ export function extractNetlist(
   const addedJunctionKeys = new Set<string>();
   for (const [key, idx] of pointIndexMap.entries()) {
     const branches = branchCountByKey.get(key) ?? 0;
-    if (branches >= 3 || tJunctionKeys.has(key) || explicitJSet.has(idx)) {
+    const isPassThrough = passThroughKeys.has(key) && !explicitJSet.has(idx);
+    if (!isPassThrough && (branches >= 3 || tJunctionKeys.has(key) || explicitJSet.has(idx))) {
       if (!addedJunctionKeys.has(key)) {
         addedJunctionKeys.add(key);
         computedJunctions.push(pointsList[idx]);

@@ -3,7 +3,16 @@
  */
 
 import React, { useCallback, useEffect, useRef } from 'react';
-import { distanceToSegment, routeOrthogonalWire } from '../core/geometry';
+import { getControllerLayout } from '../core/controllerLayout';
+import { getPlcLayout } from '../plc/layout';
+import {
+  distanceToSegment,
+  getComponentPinPositions,
+  isPointOnSegment,
+  pointKey,
+  routeOrthogonalWire,
+  simplifyPolyline,
+} from '../core/geometry';
 import type { ComponentInstance, Point } from '../core/types';
 import { useAppStore } from '../editor/store';
 import type { SimController } from '../engine/useSimulationWorker';
@@ -52,13 +61,18 @@ export const SchematicCanvas: React.FC<Props> = ({ simCtrl, canvasRef }) => {
   const deleteSelected = useAppStore((s) => s.deleteSelected);
 
   // Estado local de interacción (no requiere re-render React por cada píxel)
-  const wireStartRef = useRef<Point | null>(null);
+  const wirePointsRef = useRef<Point[]>([]);
+  const wireHorizFirstRef = useRef(true);
   const wireDraftRef = useRef<Point[]>([]);
   const shapeStartRef = useRef<Point | null>(null);
   const panningRef = useRef<{ startX: number; startY: number; origX: number; origY: number } | null>(null);
   const draggingCompRef = useRef<{
     startGrid: Point;
     origPositions: Record<string, Point>;
+    origWires: Record<string, Point[]>;
+    origLabels: Record<string, Point>;
+    origTexts: Record<string, Point>;
+    origShapes: Record<string, { x1: number; y1: number; x2: number; y2: number }>;
     moved: boolean;
   } | null>(null);
   const selectionBoxRef = useRef<{ x1: number; y1: number; x2: number; y2: number } | null>(null);
@@ -85,6 +99,17 @@ export const SchematicCanvas: React.FC<Props> = ({ simCtrl, canvasRef }) => {
     ro.observe(el);
     return () => ro.disconnect();
   }, []);
+
+  // Limpiar borradores de cable o forma al cambiar de herramienta
+  useEffect(() => {
+    if (mode !== 'wire' && mode !== 'bus') {
+      wirePointsRef.current = [];
+      wireDraftRef.current = [];
+    }
+    if (mode !== 'shapeLine' && mode !== 'shapeBox' && mode !== 'shapeCircle') {
+      shapeStartRef.current = null;
+    }
+  }, [mode]);
 
   // Bucle de renderizado 60fps para animación fluida de puntos amarillos Falstad
   useEffect(() => {
@@ -129,8 +154,15 @@ export const SchematicCanvas: React.FC<Props> = ({ simCtrl, canvasRef }) => {
         const ctx = canvas.getContext('2d');
         if (ctx) {
           ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+          const isPlaceMode =
+            state.mode === 'component' ||
+            state.mode === 'instrument' ||
+            state.mode === 'terminal' ||
+            state.mode === 'generator' ||
+            state.mode === 'probeV' ||
+            state.mode === 'probeI';
           const selDef =
-            state.mode === 'component' && state.selectedDeviceId
+            isPlaceMode && state.selectedDeviceId
               ? getDefinitionById(state.selectedDeviceId)
               : undefined;
 
@@ -187,19 +219,33 @@ export const SchematicCanvas: React.FC<Props> = ({ simCtrl, canvasRef }) => {
         const c = sheet.components[i];
         const def = getDefinitionById(c.definitionId);
         if (def?.symbolId === 'industrial_controller') {
-          if (Math.abs(pt.x - c.x) <= 4.3 && Math.abs(pt.y - c.y) <= 4.7) return c;
+          const layout = getControllerLayout(c.params);
+          if (Math.abs(pt.x - c.x) <= 4.3 && Math.abs(pt.y - c.y) <= layout.boxHalfH + 0.2) return c;
+          continue;
+        }
+        if (def?.symbolId === 'plc_modular') {
+          const layout = getPlcLayout(c.params, def.fixedParams);
+          if (Math.abs(pt.x - c.x) <= 5.3 && Math.abs(pt.y - c.y) <= layout.boxHalfH + 0.2) return c;
           continue;
         }
         const radius =
           def &&
           (def.pins.length > 6 ||
             def.symbolId === 'sensor_temp_4_20ma' ||
+            def.symbolId === 'sensor_fuel_0_10v' ||
+            def.symbolId === 'sensor_prox_3w' ||
+            def.symbolId === 'sensor_level_3w' ||
+            def.symbolId === 'rocker_switch' ||
+            def.symbolId === 'relay_dpdt' ||
+            def.symbolId === 'dcdc_converter' ||
             def.symbolId === 'sensor_volt' ||
             def.symbolId === 'valve_prop' ||
             def.symbolId === 'valve_onoff')
-            ? def.pins.length > 6
-              ? 3.5
-              : 2.5
+            ? def.symbolId === 'rocker_switch'
+              ? 4.6
+              : def.pins.length > 6
+                ? 3.5
+                : 2.5
             : 1.7;
         if (Math.abs(pt.x - c.x) <= radius && Math.abs(pt.y - c.y) <= radius) {
           return c;
@@ -294,13 +340,25 @@ export const SchematicCanvas: React.FC<Props> = ({ simCtrl, canvasRef }) => {
         case 't':
           st.setMode('text');
           break;
+        case 'tab':
+          if ((st.mode === 'wire' || st.mode === 'bus') && wirePointsRef.current.length > 0) {
+            e.preventDefault();
+            wireHorizFirstRef.current = !wireHorizFirstRef.current;
+            const lastPt = wirePointsRef.current[wirePointsRef.current.length - 1];
+            const routed = routeOrthogonalWire(lastPt, st.cursorGrid, wireHorizFirstRef.current);
+            wireDraftRef.current = simplifyPolyline([
+              ...wirePointsRef.current.slice(0, -1),
+              ...routed,
+            ]);
+          }
+          break;
         case 'escape':
           if (st.presentationMode) {
             e.preventDefault();
             st.setPresentationMode(false);
             break;
           }
-          wireStartRef.current = null;
+          wirePointsRef.current = [];
           wireDraftRef.current = [];
           shapeStartRef.current = null;
           st.setMode('select');
@@ -351,22 +409,70 @@ export const SchematicCanvas: React.FC<Props> = ({ simCtrl, canvasRef }) => {
 
     if (e.button !== 0) return;
 
-    // Modo colocación de componente (múltiples copias consecutivas hasta Esc)
-    if (mode === 'component' && selectedDeviceId) {
+    // Modo colocación de componente / instrumento / terminal / generador (múltiples copias hasta Esc)
+    const isPlaceMode =
+      mode === 'component' ||
+      mode === 'instrument' ||
+      mode === 'terminal' ||
+      mode === 'generator' ||
+      mode === 'probeV' ||
+      mode === 'probeI';
+    if (isPlaceMode && selectedDeviceId) {
       placeComponent(selectedDeviceId, snap.x, snap.y);
       return;
     }
 
-    // Modo Cable / Bus ortogonal con auto-router
+    // Modo Cable / Bus ortogonal continuo estilo Proteus (Tab alterna esquina L, clic derecho/doble clic finaliza)
     if (mode === 'wire' || mode === 'bus') {
-      if (!wireStartRef.current) {
-        wireStartRef.current = snap;
+      const isTerminationTarget = (target: Point): boolean => {
+        const tKey = pointKey(target);
+        for (const c of sheet.components) {
+          const def = getDefinitionById(c.definitionId);
+          if (!def) continue;
+          for (const pinPt of getComponentPinPositions(c, def)) {
+            if (pointKey(pinPt) === tKey) return true;
+          }
+        }
+        for (const j of sheet.junctions) {
+          if (pointKey(j) === tKey) return true;
+        }
+        for (const lbl of sheet.netLabels) {
+          if (pointKey(lbl) === tKey) return true;
+        }
+        for (const w of sheet.wires) {
+          for (let i = 0; i < w.points.length - 1; i++) {
+            if (isPointOnSegment(target, w.points[i], w.points[i + 1], true)) return true;
+          }
+        }
+        return false;
+      };
+
+      if (wirePointsRef.current.length === 0) {
+        wirePointsRef.current = [snap];
         wireDraftRef.current = [snap, snap];
       } else {
-        const routed = routeOrthogonalWire(wireStartRef.current, snap, true);
-        addWire(routed, mode === 'bus');
-        wireStartRef.current = null;
-        wireDraftRef.current = [];
+        const lastPt = wirePointsRef.current[wirePointsRef.current.length - 1];
+        if (lastPt.x === snap.x && lastPt.y === snap.y) {
+          if (wirePointsRef.current.length >= 2) {
+            addWire(simplifyPolyline(wirePointsRef.current), mode === 'bus');
+          }
+          wirePointsRef.current = [];
+          wireDraftRef.current = [];
+        } else {
+          const routed = routeOrthogonalWire(lastPt, snap, wireHorizFirstRef.current);
+          const nextPts = simplifyPolyline([
+            ...wirePointsRef.current.slice(0, -1),
+            ...routed,
+          ]);
+          if (isTerminationTarget(snap)) {
+            if (nextPts.length >= 2) addWire(nextPts, mode === 'bus');
+            wirePointsRef.current = [];
+            wireDraftRef.current = [];
+          } else {
+            wirePointsRef.current = nextPts;
+            wireDraftRef.current = nextPts;
+          }
+        }
       }
       return;
     }
@@ -424,7 +530,67 @@ export const SchematicCanvas: React.FC<Props> = ({ simCtrl, canvasRef }) => {
       } else if (def && def.modelType === 'logic_input' && !e.ctrlKey) {
         const cur = Boolean(hitComp.liveState?.state ?? hitComp.params.state ?? false);
         simCtrl.sendLiveState(hitComp.id, { state: !cur });
+      } else if (def && def.modelType === 'sensor_prox_3w' && !e.ctrlKey && !e.shiftKey) {
+        const cur = Boolean(hitComp.liveState?.active ?? hitComp.params.active ?? false);
+        simCtrl.sendLiveState(hitComp.id, { active: !cur });
+      } else if (
+        def &&
+        def.modelType === 'sensor_switch_2w' &&
+        def.fixedParams?.switchMode === 'binary' &&
+        !e.ctrlKey &&
+        !e.shiftKey
+      ) {
+        const cur = Boolean(hitComp.liveState?.closed ?? hitComp.params.closed ?? false);
+        simCtrl.sendLiveState(hitComp.id, { closed: !cur });
+      } else if (def && def.modelType === 'rocker_switch' && !e.ctrlKey && !e.shiftKey) {
+        const variant = String(def.fixedParams?.rockerVariant ?? '1p_onoff');
+        const cur = Number(hitComp.liveState?.pos ?? hitComp.params.pos ?? 0);
+        const nextPos =
+          variant === '2w_mom' || variant === 'wiper_dpdt'
+            ? cur === 0
+              ? 1
+              : cur === 1
+                ? -1
+                : 0
+            : cur === 0
+              ? 1
+              : 0;
+        simCtrl.sendLiveState(hitComp.id, { pos: nextPos });
       }
+
+      const startDrag = (sel: string[]) => {
+        const origPositions: Record<string, Point> = {};
+        const origWires: Record<string, Point[]> = {};
+        const origLabels: Record<string, Point> = {};
+        const origTexts: Record<string, Point> = {};
+        const origShapes: Record<string, { x1: number; y1: number; x2: number; y2: number }> = {};
+        for (const c of sheet.components) {
+          if (sel.includes(c.id)) origPositions[c.id] = { x: c.x, y: c.y };
+        }
+        for (const w of sheet.wires) {
+          if (sel.includes(w.id)) origWires[w.id] = w.points.map((p) => ({ x: p.x, y: p.y }));
+        }
+        for (const l of sheet.netLabels) {
+          if (sel.includes(l.id)) origLabels[l.id] = { x: l.x, y: l.y };
+        }
+        for (const t of sheet.texts) {
+          if (sel.includes(t.id)) origTexts[t.id] = { x: t.x, y: t.y };
+        }
+        for (const sh of sheet.shapes) {
+          if (sel.includes(sh.id)) {
+            origShapes[sh.id] = { x1: sh.x1, y1: sh.y1, x2: sh.x2, y2: sh.y2 };
+          }
+        }
+        draggingCompRef.current = {
+          startGrid: snap,
+          origPositions,
+          origWires,
+          origLabels,
+          origTexts,
+          origShapes,
+          moved: false,
+        };
+      };
 
       const nextSel = e.ctrlKey
         ? selectedIds.includes(hitComp.id)
@@ -434,18 +600,52 @@ export const SchematicCanvas: React.FC<Props> = ({ simCtrl, canvasRef }) => {
           ? selectedIds
           : [hitComp.id];
       setSelectedIds(nextSel);
-
-      const origPositions: Record<string, Point> = {};
-      for (const c of sheet.components) {
-        if (nextSel.includes(c.id)) origPositions[c.id] = { x: c.x, y: c.y };
-      }
-      draggingCompRef.current = { startGrid: snap, origPositions, moved: false };
+      startDrag(nextSel);
       return;
     }
 
     const hitW = hitTestWire(pt);
     if (hitW) {
-      setSelectedIds(e.ctrlKey ? [...selectedIds, hitW] : [hitW]);
+      const nextSel = e.ctrlKey
+        ? selectedIds.includes(hitW)
+          ? selectedIds.filter((id) => id !== hitW)
+          : [...selectedIds, hitW]
+        : selectedIds.includes(hitW)
+          ? selectedIds
+          : [hitW];
+      setSelectedIds(nextSel);
+
+      const origPositions: Record<string, Point> = {};
+      const origWires: Record<string, Point[]> = {};
+      const origLabels: Record<string, Point> = {};
+      const origTexts: Record<string, Point> = {};
+      const origShapes: Record<string, { x1: number; y1: number; x2: number; y2: number }> = {};
+      for (const c of sheet.components) {
+        if (nextSel.includes(c.id)) origPositions[c.id] = { x: c.x, y: c.y };
+      }
+      for (const w of sheet.wires) {
+        if (nextSel.includes(w.id)) origWires[w.id] = w.points.map((p) => ({ x: p.x, y: p.y }));
+      }
+      for (const l of sheet.netLabels) {
+        if (nextSel.includes(l.id)) origLabels[l.id] = { x: l.x, y: l.y };
+      }
+      for (const t of sheet.texts) {
+        if (nextSel.includes(t.id)) origTexts[t.id] = { x: t.x, y: t.y };
+      }
+      for (const sh of sheet.shapes) {
+        if (nextSel.includes(sh.id)) {
+          origShapes[sh.id] = { x1: sh.x1, y1: sh.y1, x2: sh.x2, y2: sh.y2 };
+        }
+      }
+      draggingCompRef.current = {
+        startGrid: snap,
+        origPositions,
+        origWires,
+        origLabels,
+        origTexts,
+        origShapes,
+        moved: false,
+      };
       return;
     }
 
@@ -471,21 +671,48 @@ export const SchematicCanvas: React.FC<Props> = ({ simCtrl, canvasRef }) => {
       return;
     }
 
-    if (wireStartRef.current) {
-      wireDraftRef.current = routeOrthogonalWire(wireStartRef.current, snap, true);
+    if (wirePointsRef.current.length > 0) {
+      const lastPt = wirePointsRef.current[wirePointsRef.current.length - 1];
+      const routed = routeOrthogonalWire(lastPt, snap, wireHorizFirstRef.current);
+      wireDraftRef.current = simplifyPolyline([
+        ...wirePointsRef.current.slice(0, -1),
+        ...routed,
+      ]);
       return;
     }
 
     if (draggingCompRef.current) {
-      const dx = snap.x - draggingCompRef.current.startGrid.x;
-      const dy = snap.y - draggingCompRef.current.startGrid.y;
+      const drag = draggingCompRef.current;
+      const dx = snap.x - drag.startGrid.x;
+      const dy = snap.y - drag.startGrid.y;
       if (dx !== 0 || dy !== 0) {
-        draggingCompRef.current.moved = true;
+        drag.moved = true;
         const moves: Record<string, Point> = {};
-        for (const [id, orig] of Object.entries(draggingCompRef.current.origPositions)) {
+        for (const [id, orig] of Object.entries(drag.origPositions)) {
           moves[id] = { x: orig.x + dx, y: orig.y + dy };
         }
-        moveComponents(moves, false);
+        const wireMoves: Record<string, Point[]> = {};
+        for (const [id, pts] of Object.entries(drag.origWires)) {
+          wireMoves[id] = pts.map((p) => ({ x: p.x + dx, y: p.y + dy }));
+        }
+        const labelMoves: Record<string, Point> = {};
+        for (const [id, orig] of Object.entries(drag.origLabels)) {
+          labelMoves[id] = { x: orig.x + dx, y: orig.y + dy };
+        }
+        const textMoves: Record<string, Point> = {};
+        for (const [id, orig] of Object.entries(drag.origTexts)) {
+          textMoves[id] = { x: orig.x + dx, y: orig.y + dy };
+        }
+        const shapeMoves: Record<string, { x1: number; y1: number; x2: number; y2: number }> = {};
+        for (const [id, orig] of Object.entries(drag.origShapes)) {
+          shapeMoves[id] = {
+            x1: orig.x1 + dx,
+            y1: orig.y1 + dy,
+            x2: orig.x2 + dx,
+            y2: orig.y2 + dy,
+          };
+        }
+        moveComponents(moves, false, wireMoves, labelMoves, textMoves, shapeMoves);
       }
       return;
     }
@@ -498,15 +725,36 @@ export const SchematicCanvas: React.FC<Props> = ({ simCtrl, canvasRef }) => {
   const handleMouseUp = () => {
     panningRef.current = null;
     if (draggingCompRef.current) {
-      if (draggingCompRef.current.moved) {
+      const drag = draggingCompRef.current;
+      if (drag.moved) {
         // Confirmar en historial Undo/Redo y recargar topología en el worker
         const curSheet = useAppStore.getState().getActiveSheet();
         const finalMoves: Record<string, Point> = {};
-        for (const id of Object.keys(draggingCompRef.current.origPositions)) {
+        for (const id of Object.keys(drag.origPositions)) {
           const c = curSheet.components.find((item) => item.id === id);
           if (c) finalMoves[id] = { x: c.x, y: c.y };
         }
-        moveComponents(finalMoves, true);
+        const finalWires: Record<string, Point[]> = {};
+        for (const id of Object.keys(drag.origWires)) {
+          const w = curSheet.wires.find((item) => item.id === id);
+          if (w) finalWires[id] = w.points.map((p) => ({ x: p.x, y: p.y }));
+        }
+        const finalLabels: Record<string, Point> = {};
+        for (const id of Object.keys(drag.origLabels)) {
+          const l = curSheet.netLabels.find((item) => item.id === id);
+          if (l) finalLabels[id] = { x: l.x, y: l.y };
+        }
+        const finalTexts: Record<string, Point> = {};
+        for (const id of Object.keys(drag.origTexts)) {
+          const t = curSheet.texts.find((item) => item.id === id);
+          if (t) finalTexts[id] = { x: t.x, y: t.y };
+        }
+        const finalShapes: Record<string, { x1: number; y1: number; x2: number; y2: number }> = {};
+        for (const id of Object.keys(drag.origShapes)) {
+          const sh = curSheet.shapes.find((item) => item.id === id);
+          if (sh) finalShapes[id] = { x1: sh.x1, y1: sh.y1, x2: sh.x2, y2: sh.y2 };
+        }
+        moveComponents(finalMoves, true, finalWires, finalLabels, finalTexts, finalShapes);
       }
       draggingCompRef.current = null;
     }
@@ -517,10 +765,45 @@ export const SchematicCanvas: React.FC<Props> = ({ simCtrl, canvasRef }) => {
       const minY = Math.min(sb.y1, sb.y2);
       const maxY = Math.max(sb.y1, sb.y2);
       if (maxX - minX > 0.3 || maxY - minY > 0.3) {
-        const ids = sheet.components
+        const ptInBox = (p: Point) => p.x >= minX && p.x <= maxX && p.y >= minY && p.y <= maxY;
+        const segIntersectsBox = (a: Point, b: Point) => {
+          if (ptInBox(a) || ptInBox(b)) return true;
+          const sMinX = Math.min(a.x, b.x);
+          const sMaxX = Math.max(a.x, b.x);
+          const sMinY = Math.min(a.y, b.y);
+          const sMaxY = Math.max(a.y, b.y);
+          if (sMaxX < minX || sMinX > maxX || sMaxY < minY || sMinY > maxY) return false;
+          // Segmento horizontal o vertical atravesando el área
+          if (Math.abs(a.y - b.y) < 0.01) return a.y >= minY && a.y <= maxY;
+          if (Math.abs(a.x - b.x) < 0.01) return a.x >= minX && a.x <= maxX;
+          return true;
+        };
+
+        const compIds = sheet.components
           .filter((c) => c.x >= minX && c.x <= maxX && c.y >= minY && c.y <= maxY)
           .map((c) => c.id);
-        setSelectedIds(ids);
+        const wireIds = sheet.wires
+          .filter((w) => {
+            if (w.points.some(ptInBox)) return true;
+            for (let i = 0; i < w.points.length - 1; i++) {
+              if (segIntersectsBox(w.points[i], w.points[i + 1])) return true;
+            }
+            return false;
+          })
+          .map((w) => w.id);
+        const labelIds = sheet.netLabels.filter(ptInBox).map((l) => l.id);
+        const textIds = sheet.texts.filter(ptInBox).map((t) => t.id);
+        const shapeIds = sheet.shapes
+          .filter(
+            (sh) =>
+              Math.max(sh.x1, sh.x2) >= minX &&
+              Math.min(sh.x1, sh.x2) <= maxX &&
+              Math.max(sh.y1, sh.y2) >= minY &&
+              Math.min(sh.y1, sh.y2) <= maxY
+          )
+          .map((sh) => sh.id);
+
+        setSelectedIds([...compIds, ...wireIds, ...labelIds, ...textIds, ...shapeIds]);
       }
       selectionBoxRef.current = null;
     }
@@ -538,8 +821,11 @@ export const SchematicCanvas: React.FC<Props> = ({ simCtrl, canvasRef }) => {
   const handleContextMenu = (e: React.MouseEvent<HTMLCanvasElement>) => {
     e.preventDefault();
     if (presentationMode) return;
-    if (mode === 'wire' && wireStartRef.current) {
-      wireStartRef.current = null;
+    if ((mode === 'wire' || mode === 'bus') && wirePointsRef.current.length > 0) {
+      if (wirePointsRef.current.length >= 2) {
+        addWire(simplifyPolyline(wirePointsRef.current), mode === 'bus');
+      }
+      wirePointsRef.current = [];
       wireDraftRef.current = [];
       return;
     }
@@ -612,6 +898,32 @@ export const SchematicCanvas: React.FC<Props> = ({ simCtrl, canvasRef }) => {
                 }}
               >
                 ⚙️ Editar propiedades...
+              </button>
+              {(() => {
+                const target = sheet.components.find((c) => c.id === contextMenu.targetCompId);
+                const tDef = target ? getDefinitionById(target.definitionId) : undefined;
+                if (tDef?.modelType !== 'plc_modular') return null;
+                return (
+                  <button
+                    onClick={() => {
+                      useAppStore.getState().setPlcIdeCompId(target!.id);
+                      setContextMenu(null);
+                    }}
+                  >
+                    💻 Programar PLC / Online...
+                  </button>
+                );
+              })()}
+              <button
+                onClick={() => {
+                  const target = sheet.components.find((c) => c.id === contextMenu.targetCompId);
+                  if (target) {
+                    useAppStore.getState().setDatasheetDefId(target.definitionId);
+                  }
+                  setContextMenu(null);
+                }}
+              >
+                📘 Ver hoja de datos / Manual
               </button>
               <hr />
               <button

@@ -6,6 +6,7 @@
  */
 
 import { getComponentPinPositions, isPointOnSegment, pointKey } from '../core/geometry';
+import { findCollinearPassThroughKeys } from '../core/netlist';
 import type { ComponentDefinition, Point, Sheet } from '../core/types';
 import { solveLinearSystem } from './linearSolver';
 
@@ -66,7 +67,34 @@ export function computeWireSegmentCurrents(
     }
   }
 
-  // 2. Dividir segmentos de cable en cualquier vértice interior (uniones en T)
+  // Solo dividir segmentos en puntos realmente conectables (pines, uniones explícitas, etiquetas o extremos en T)
+  const blockedKeys = new Set<string>();
+  for (const idx of pinVertexIndices) blockedKeys.add(pointKey(pts[idx]));
+  const connectableVertexSet = new Set<number>(pinVertexIndices);
+
+  for (const j of sheet.junctions) {
+    const jIdx = getOrAdd(j);
+    connectableVertexSet.add(jIdx);
+    blockedKeys.add(pointKey(pts[jIdx]));
+  }
+  for (const lbl of sheet.netLabels) {
+    const lIdx = getOrAdd({ x: lbl.x, y: lbl.y });
+    connectableVertexSet.add(lIdx);
+    blockedKeys.add(pointKey(pts[lIdx]));
+  }
+
+  const passThroughKeys = findCollinearPassThroughKeys(sheet, blockedKeys);
+  for (const w of sheet.wires) {
+    if (w.points.length === 0) continue;
+    for (const endPt of [w.points[0], w.points[w.points.length - 1]]) {
+      const k = pointKey(endPt);
+      if (!passThroughKeys.has(k)) {
+        connectableVertexSet.add(getOrAdd(endPt));
+      }
+    }
+  }
+
+  // 2. Dividir segmentos de cable en vértices conectables interiores (uniones en T reales)
   const edges: Edge[] = [];
   const adj: number[][] = Array.from({ length: pts.length }, () => []);
 
@@ -79,9 +107,9 @@ export function computeWireSegmentCurrents(
       const lenSq = dx * dx + dy * dy;
       if (lenSq < 1e-6) continue;
 
-      // Buscar vértices que caigan estrictamente dentro del segmento AB
+      // Buscar vértices conectables que caigan estrictamente dentro del segmento AB
       const inner: { idx: number; t: number }[] = [];
-      for (let vIdx = 0; vIdx < pts.length; vIdx++) {
+      for (const vIdx of connectableVertexSet) {
         const pt = pts[vIdx];
         if (!isPointOnSegment(pt, a, b, false)) continue;
         const t = ((pt.x - a.x) * dx + (pt.y - a.y) * dy) / lenSq;
