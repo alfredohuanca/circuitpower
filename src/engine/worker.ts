@@ -1,5 +1,5 @@
 /**
- * Web Worker del motor de simulación de SimuPlant.
+ * Web Worker del motor de simulación de CircuitMay.
  * Ejecuta el solver MNA en segundo plano para no bloquear nunca la interfaz Canvas/React.
  */
 

@@ -1,13 +1,13 @@
 # Guía PLC Modular Siemens (Perfiles S7-400/300/1200/1500/ET200) y Conexión Online STEP 7 / TIA Portal
 
-SimuPlant combina la simulación eléctrica física (24 VDC, sensores `4–20 mA`, `0–10 VDC`, electroválvulas y relés) con un entorno PLC completo en dos modalidades:
+CircuitMay combina la simulación eléctrica física (24 VDC, sensores `4–20 mA`, `0–10 VDC`, electroválvulas y relés) con un entorno PLC completo en dos modalidades:
 
 1. **Modo Interno 100 % Web (sin instalar nada)**:
    - Programación visual en **Escalera (LAD / KOP)** con energización en vivo.
    - Programación en **Texto Estructurado SCL** (`IEC 61131-3`), compatible con bloques de TIA Portal / STEP 7 (`FC105`, `FC106`, `NORM_X`, `SCALE_X`, `TON`, `TOF`, `TP`, `CTU`, `CTD`, `R_TRIG`, `F_TRIG`).
    - Importación directa de archivos `.scl`, transpilación automática de **AWL / STL** clásico de S7-300/400 a SCL, importación de tablas de símbolos `.csv` / `.sdf` y exportación de `.scl` listo para STEP 7 / TIA Portal.
 2. **Modo Online Externo (Puente Local `npm run bridge`)**:
-   - Sincronización cíclica en tiempo real entre el esquema eléctrico de SimuPlant y **STEP 7 + PLCSIM + NetToPLCsim**, **TIA Portal + PLCSIM Advanced**, **OPC UA**, **Modbus TCP**, o un **PLC físico** S7-300/400/1200/1500.
+   - Sincronización cíclica en tiempo real entre el esquema eléctrico de CircuitMay y **STEP 7 + PLCSIM + NetToPLCsim**, **TIA Portal + PLCSIM Advanced**, **OPC UA**, **Modbus TCP**, o un **PLC físico** S7-300/400/1200/1500.
 
 ---
 
@@ -45,7 +45,7 @@ En **Elegir Dispositivos (`P`)** → *Controladores Industriales y Móviles* →
    ```bash
    npm run bridge
    ```
-2. En SimuPlant, carga el ejemplo **33. PLC-400: Banco Online STEP 7 / TIA Portal**.
+2. En CircuitMay, carga el ejemplo **33. PLC-400: Banco Online STEP 7 / TIA Portal**.
 3. Haz clic derecho sobre `PLC_ONLINE` → **💻 Programar PLC / Online...** → pestaña **Online STEP 7 / TIA Portal**.
 4. Selecciona **Simulador S7-400 virtual (sin STEP 7)** y pulsa **Conectar con Puente Online**.
 5. Presiona los pulsadores `S_ON` (`I0.0`) y `S_OFF` (`I0.1`) o varía `B_P400` (`IW256` por encima del 50 % = `13824`): verás la conmutación real en tiempo real a través del puente WebSocket con lectura de latencia en `ms`.
@@ -62,9 +62,9 @@ En **Elegir Dispositivos (`P`)** → *Controladores Industriales y Móviles* →
    npm start
    ```
 2. Si usas **S7-PLCSIM** en la misma PC, abre **NetToPLCsim**, añade una estación apuntando a la IP local de tu PC (`127.0.0.1` o IP LAN) → IP del simulador PLCSIM, con **Rack `0` / Slot `2`** (o `3` según tu bastidor S7-400 en HW Config).
-3. En SimuPlant → pestaña **Online**, elige **S7comm ISO-on-TCP**, puerto `102`, Rack `0`, Slot `2` (S7-400) y pulsa **Conectar**.
+3. En CircuitMay → pestaña **Online**, elige **S7comm ISO-on-TCP**, puerto `102`, Rack `0`, Slot `2` (S7-400) y pulsa **Conectar**.
    *(En S7-1200/S7-1500 físico o TIA Portal por S7comm: usa Slot `1` y habilita **PUT/GET** y desactiva "Acceso optimizado" en los DBs si accedes a DBs).*
 
 ### Opción B — TIA Portal (S7-1200 / S7-1500 / PLCSIM Advanced) por Modbus TCP u OPC UA
-- **Modbus TCP** (funciona sin dependencias extra en `tools/plc-bridge`): inserta `MB_SERVER` en TIA Portal en el puerto `502` y elige **Modbus TCP** en SimuPlant.
+- **Modbus TCP** (funciona sin dependencias extra en `tools/plc-bridge`): inserta `MB_SERVER` en TIA Portal en el puerto `502` y elige **Modbus TCP** en CircuitMay.
 - **OPC UA**: activa el servidor OPC UA de la CPU en TIA Portal / PLCSIM Advanced (puerto `4840`), instala `npm install node-opcua-client` dentro de `tools/plc-bridge` y selecciona **OPC UA**.

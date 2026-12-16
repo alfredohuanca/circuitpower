@@ -95,7 +95,7 @@ export const MenuBar: React.FC<Props> = ({ simCtrl, onExportPng, onZoomFit }) =>
   };
 
   const handleSave = () => {
-    const name = `${project.metadata.title.replace(/\s+/g, '_').toLowerCase()}.simuplant.json`;
+    const name = `${project.metadata.title.replace(/\s+/g, '_').toLowerCase()}.circuitmay.json`;
     downloadText(name, serializeProject(project));
     setOpenMenu(null);
   };
@@ -131,14 +131,14 @@ export const MenuBar: React.FC<Props> = ({ simCtrl, onExportPng, onZoomFit }) =>
       <input
         ref={fileInputRef}
         type="file"
-        accept=".json,.simuplant.json"
+        accept=".json,.circuitmay.json,.simuplant.json"
         style={{ display: 'none' }}
         onChange={handleFileChange}
       />
 
       {/* Barra de Menús */}
       <nav className="menu-bar">
-        <div className="brand-pill">⚡ SimuPlant</div>
+        <div className="brand-pill">⚡ CircuitMay</div>
 
         <div className="menu-item-wrap">
           <button className="menu-trigger" onClick={() => setOpenMenu(openMenu === 'file' ? null : 'file')}>
@@ -148,9 +148,9 @@ export const MenuBar: React.FC<Props> = ({ simCtrl, onExportPng, onZoomFit }) =>
             <div className="menu-dropdown">
               <button onClick={closeAnd(newProject)}>Nuevo proyecto</button>
               <button onClick={closeAnd(() => fileInputRef.current?.click())}>
-                Abrir proyecto (.simuplant.json)...
+                Abrir proyecto (.circuitmay.json)...
               </button>
-              <button onClick={handleSave}>Guardar proyecto (.simuplant.json)</button>
+              <button onClick={handleSave}>Guardar proyecto (.circuitmay.json)</button>
               <hr />
               <button onClick={handleExportSpice}>Exportar netlist SPICE (.cir)</button>
               <button onClick={closeAnd(onExportPng)}>Exportar esquema PNG</button>
@@ -343,10 +343,10 @@ export const MenuBar: React.FC<Props> = ({ simCtrl, onExportPng, onZoomFit }) =>
         <button className="tb-btn" onClick={newProject} title="Nuevo proyecto">
           <FilePlus2 size={15} />
         </button>
-        <button className="tb-btn" onClick={() => fileInputRef.current?.click()} title="Abrir .simuplant.json">
+        <button className="tb-btn" onClick={() => fileInputRef.current?.click()} title="Abrir .circuitmay.json">
           <FolderOpen size={15} />
         </button>
-        <button className="tb-btn" onClick={handleSave} title="Guardar .simuplant.json">
+        <button className="tb-btn" onClick={handleSave} title="Guardar .circuitmay.json">
           <Save size={15} />
         </button>
         <span className="tb-sep" />

@@ -193,7 +193,7 @@ export const PickDevicesDialog: React.FC = () => {
         }}
       >
         <div className="modal-header">
-          <span>Elegir Dispositivos (Pick Devices) — Catálogo SimuPlant</span>
+          <span>Elegir Dispositivos (Pick Devices) — Catálogo CircuitMay</span>
           <button className="icon-btn" onClick={() => setOpen(false)} title="Cerrar">
             <X size={16} />
           </button>

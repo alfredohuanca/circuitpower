@@ -28,7 +28,7 @@ function getExample(id: string) {
   return ex;
 }
 
-describe('Pruebas de aceptación — SimuPlant Etapa 1', () => {
+describe('Pruebas de aceptación — CircuitMay Etapa 1', () => {
   it('1. Circuito RC: R=1kΩ, C=1µF, escalón 5V → V_C(τ = 1ms) ≈ 3,16 V (±1%)', () => {
     const ex = getExample('rc_step');
     const proj = ex.build();
@@ -256,7 +256,7 @@ describe('Pruebas de aceptación — SimuPlant Etapa 1', () => {
     expect(dispVal).toBe(count & 0xf);
   });
 
-  it('9. Guardar y abrir proyecto (.simuplant.json) round-trip idéntico', () => {
+  it('9. Guardar y abrir proyecto (.circuitmay.json) round-trip idéntico', () => {
     const proj = getExample('igbt_half_bridge').build();
     const json = serializeProject(proj);
     const restored = deserializeProject(json);

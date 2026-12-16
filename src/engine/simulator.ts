@@ -1,5 +1,5 @@
 /**
- * Motor de simulación de circuitos de SimuPlant (Etapa 1).
+ * Motor de simulación de circuitos de CircuitMay (Etapa 1).
  * Análisis Nodal Modificado (MNA) + Integración Trapezoidal / Backward Euler + Newton-Raphson + Digital.
  */
 

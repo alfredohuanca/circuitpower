@@ -1,5 +1,5 @@
 /**
- * Aplicación principal SimuPlant (Etapa 1).
+ * Aplicación principal CircuitMay (Etapa 1).
  * Integra el layout de Proteus ISIS con el motor interactivo y osciloscopios de Falstad.
  */
 

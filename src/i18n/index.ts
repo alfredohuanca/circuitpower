@@ -1,5 +1,5 @@
 /**
- * Sistema de internacionalización (i18n) de SimuPlant.
+ * Sistema de internacionalización (i18n) de CircuitMay.
  * Idioma por defecto: español (es), preparado para inglés (en).
  */
 
@@ -7,7 +7,7 @@ export type Locale = 'es' | 'en';
 
 export const translations = {
   es: {
-    appTitle: 'SimuPlant — Simulador Electrónico y de Potencia',
+    appTitle: 'CircuitMay — Simulador Electrónico y de Potencia',
     menu: {
       file: 'Archivo',
       edit: 'Editar',
@@ -21,8 +21,8 @@ export const translations = {
     },
     fileMenu: {
       newProject: 'Nuevo proyecto',
-      openProject: 'Abrir proyecto (.simuplant.json)...',
-      saveProject: 'Guardar proyecto (.simuplant.json)',
+      openProject: 'Abrir proyecto (.circuitmay.json)...',
+      saveProject: 'Guardar proyecto (.circuitmay.json)',
       exportSpice: 'Exportar netlist SPICE (.cir)',
       exportSvg: 'Exportar esquema SVG',
       exportPng: 'Exportar esquema PNG',
@@ -126,7 +126,7 @@ export const translations = {
     },
   },
   en: {
-    appTitle: 'SimuPlant — Web Electronic & Power Simulator',
+    appTitle: 'CircuitMay — Web Electronic & Power Simulator',
     menu: {
       file: 'File',
       edit: 'Edit',
@@ -140,8 +140,8 @@ export const translations = {
     },
     fileMenu: {
       newProject: 'New project',
-      openProject: 'Open project (.simuplant.json)...',
-      saveProject: 'Save project (.simuplant.json)',
+      openProject: 'Open project (.circuitmay.json)...',
+      saveProject: 'Save project (.circuitmay.json)',
       exportSpice: 'Export SPICE netlist (.cir)',
       exportSvg: 'Export SVG schematic',
       exportPng: 'Export PNG schematic',

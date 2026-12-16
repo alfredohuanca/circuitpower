@@ -178,7 +178,7 @@ export function renderScopeCanvas(
 }
 
 export function exportScopeSamplesToCSV(scopeTitle: string, samples: ScopeSample[]): string {
-  const lines = [`# SimuPlant Scope: ${scopeTitle}`, 'tiempo_s,voltaje_V,corriente_A'];
+  const lines = [`# CircuitMay Scope: ${scopeTitle}`, 'tiempo_s,voltaje_V,corriente_A'];
   for (const s of samples) {
     lines.push(`${s.t.toExponential(6)},${s.v.toFixed(6)},${s.i.toFixed(6)}`);
   }

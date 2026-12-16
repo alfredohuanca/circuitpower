@@ -1,5 +1,5 @@
 /**
- * Modelo de datos central de SimuPlant (multi-hoja y extensible para Etapas 2–6).
+ * Modelo de datos central de CircuitMay (multi-hoja y extensible para Etapas 2–6).
  */
 
 export interface Point {
@@ -365,3 +365,5 @@ export interface SimuPlantPlugin {
   version: string;
   components: ComponentDefinition[];
 }
+
+export type CircuitMayPlugin = SimuPlantPlugin;

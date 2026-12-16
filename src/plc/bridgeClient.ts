@@ -1,5 +1,5 @@
 /**
- * Cliente WebSocket del navegador para sincronizar un PLC Modular en SimuPlant
+ * Cliente WebSocket del navegador para sincronizar un PLC Modular en CircuitMay
  * con el puente local `tools/plc-bridge/server.mjs` (STEP 7 / TIA Portal / Modbus / OPC UA).
  */
 

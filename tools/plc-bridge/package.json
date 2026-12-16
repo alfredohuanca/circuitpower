@@ -1,8 +1,8 @@
 {
-  "name": "simuplant-plc-bridge",
+  "name": "circuitmay-plc-bridge",
   "version": "1.0.0",
   "private": true,
-  "description": "Puente local WebSocket para conectar SimuPlant con STEP 7 (S7-400/S7-300 + PLCSIM + NetToPLCsim), TIA Portal, OPC UA y Modbus TCP.",
+  "description": "Puente local WebSocket para conectar CircuitMay con STEP 7 (S7-400/S7-300 + PLCSIM + NetToPLCsim), TIA Portal, OPC UA y Modbus TCP.",
   "type": "module",
   "scripts": {
     "start": "node server.mjs"

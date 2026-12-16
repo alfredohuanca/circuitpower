@@ -1,5 +1,5 @@
 /**
- * Estado global de SimuPlant con Zustand + historial ilimitado de Deshacer/Rehacer.
+ * Estado global de CircuitMay con Zustand + historial ilimitado de Deshacer/Rehacer.
  */
 
 import { create } from 'zustand';

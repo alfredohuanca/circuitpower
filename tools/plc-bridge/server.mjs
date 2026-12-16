@@ -1,5 +1,5 @@
 /**
- * Puente local Online SimuPlant <-> STEP 7 / TIA Portal / PLCSIM / PLC físico.
+ * Puente local Online CircuitMay <-> STEP 7 / TIA Portal / PLCSIM / PLC físico.
  * Servidor WebSocket RFC 6455 en Node.js puro (sin dependencias obligatorias para mock_s7 y modbus_tcp).
  *
  * Drivers soportados:
@@ -504,7 +504,7 @@ const server = http.createServer((_req, res) => {
   res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
   res.end(
     JSON.stringify({
-      service: 'SimuPlant PLC Online Bridge',
+      service: 'CircuitMay PLC Online Bridge',
       wsUrl: `ws://${HOST}:${PORT}`,
       drivers: ['mock_s7', 's7comm', 'modbus_tcp', 'opcua'],
     })
@@ -593,6 +593,6 @@ server.on('upgrade', (req, socket) => {
 });
 
 server.listen(PORT, HOST, () => {
-  console.log(`[SimuPlant PLC Bridge] Escuchando en ws://${HOST}:${PORT}`);
+  console.log(`[CircuitMay PLC Bridge] Escuchando en ws://${HOST}:${PORT}`);
   console.log('Drivers disponibles: mock_s7, modbus_tcp (nativos), s7comm (nodes7), opcua (node-opcua-client)');
 });

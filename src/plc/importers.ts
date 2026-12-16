@@ -184,7 +184,7 @@ export function importTagTableCsv(raw: string): PlcTag[] {
 export function exportSclForSiemens(name: string, sclCode: string, tags: PlcTag[]): string {
   const header = [
     `ORGANIZATION_BLOCK "OB1_${name.replace(/[^A-Za-z0-9_]/g, '_')}"`,
-    'TITLE = "Exportado desde SimuPlant IEC 61131-3"',
+    'TITLE = "Exportado desde CircuitMay IEC 61131-3"',
     '{ S7_Optimized_Access := \'FALSE\' }',
     'VERSION : 0.1',
     '// Tabla de símbolos de referencia:',

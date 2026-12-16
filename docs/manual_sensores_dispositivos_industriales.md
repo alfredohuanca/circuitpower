@@ -1,9 +1,9 @@
-# Manual Técnico de Sensores, Actuadores, Relés e Interruptores Industriales (SimuPlant)
+# Manual Técnico de Sensores, Actuadores, Relés e Interruptores Industriales (CircuitMay)
 
-Este manual documenta los **38 dispositivos industriales** incorporados en la biblioteca **`Sensores y Actuadores Industriales`** de SimuPlant, junto con sus especificaciones eléctricas, asignación de pines ("agujas" y colores de cable), curvas de calibración, umbrales de diagnóstico de falla y guía de simulación.
+Este manual documenta los **38 dispositivos industriales** incorporados en la biblioteca **`Sensores y Actuadores Industriales`** de CircuitMay, junto con sus especificaciones eléctricas, asignación de pines ("agujas" y colores de cable), curvas de calibración, umbrales de diagnóstico de falla y guía de simulación.
 
 > [!IMPORTANT]
-> **Acceso rápido dentro de SimuPlant:** Puedes consultar la hoja de datos individual de cualquier componente haciendo clic en **"Hoja de datos / Manual"** dentro de **Pick Devices (`P`)**, en **Propiedades** (doble clic sobre un componente) o mediante **clic derecho → Ver hoja de datos / Manual**.
+> **Acceso rápido dentro de CircuitMay:** Puedes consultar la hoja de datos individual de cualquier componente haciendo clic en **"Hoja de datos / Manual"** dentro de **Pick Devices (`P`)**, en **Propiedades** (doble clic sobre un componente) o mediante **clic derecho → Ver hoja de datos / Manual**.
 
 ---
 
@@ -25,7 +25,7 @@ Todos los sensores de esta familia emplean conector M12 de 4 pines con **solo 2 
 
 ### Tabla Comparativa de Rangos y Sensibilidad
 
-| ID en SimuPlant | Magnitud / Uso | Códigos típicos en plano | Rango nominal | Ecuación de transferencia | Falla Abierto / Corto |
+| ID en CircuitMay | Magnitud / Uso | Códigos típicos en plano | Rango nominal | Ecuación de transferencia | Falla Abierto / Corto |
 |---|---|---|---|---|---|
 | `TT-4-20mA` | Temperatura | `-2B19, -3B10, -3B11, -3B29, -4B10, -4B11, -4B29, -5B8` | `-50 a +150 °C` | $I = 4 + 0{,}08\,(T + 50)\text{ mA}$ | `< 4 mA` / `> 20 mA` (`> 2 s`) |
 | `PT-400BAR-4-20mA` | Presión alta (bombas/giro/engrase) | `-2B17, -2B18, -3B22..-25, -4B22..-25, -5B6, -5B7` | `0 a 400 bar` | $I = 4 + 0{,}04\,P\text{ mA}$ | `< 4 mA` / `> 20 mA` |
@@ -37,7 +37,7 @@ Todos los sensores de esta familia emplean conector M12 de 4 pines con **solo 2 
 
 ## 2. Sensor Analógico de Nivel de Combustible `0–10 VDC` (4 Hilos)
 
-- **Dispositivo SimuPlant**: `LT-FUEL-0-10V` (códigos típicos `-3B9 LH`, `-4B9 RH`).
+- **Dispositivo CircuitMay**: `LT-FUEL-0-10V` (códigos típicos `-3B9 LH`, `-4B9 RH`).
 - **Asignación de pines**:
   - **Aguja 1**: `+24 VDC` (alimentación).
   - **Aguja 2**: `0 VDC` (masa de referencia).
@@ -57,7 +57,7 @@ Emplean 3 cables activos en conector M12 de 4 pines (**Aguja 2 NO se utiliza**):
 - **Aguja 3 (Azul)**: `0 VDC`
 - **Aguja 4 (Negro)**: `+24 VDC` cuando detecta metal / `0 VDC` en reposo
 
-| ID en SimuPlant | Aplicación típica | Códigos típicos | Distancia / Detalle |
+| ID en CircuitMay | Aplicación típica | Códigos típicos | Distancia / Detalle |
 |---|---|---|---|
 | `PROX-IND-15MM-PNP` | Escalera de servicio / compuertas | `-2B2, -3B18, -3B19, -4B18` | Alcance `15 mm`, salida PNP NA |
 | `PROX-IND-30MM-PNP` | Corte fin de carrera cucharón/brazo | `-2B11, -2B12, -2B13` | Alcance `30 mm` (`M18x1`), LED 4 vías |
@@ -67,7 +67,7 @@ Emplean 3 cables activos en conector M12 de 4 pines (**Aguja 2 NO se utiliza**):
 
 ## 4. Sensores de Nivel de Fluidos y Engrase (3 Hilos, `24 VDC`)
 
-| ID en SimuPlant | Fluido / Sistema | Códigos típicos | Pinout y Lógica Eléctrica |
+| ID en CircuitMay | Fluido / Sistema | Códigos típicos | Pinout y Lógica Eléctrica |
 |---|---|---|---|
 | `LS-CAP-OIL-NPN` | Aceite hidráulico / PTO | `-2B10, -3B17/-33, -4B17/-33, -5B1/-17/-18` | `+` (`+24 V`), `-` (`0 V`), **`S` = `0 V` (nivel OK) / Abierto (nivel bajo)** |
 | `LS-CAP-WATER-NPN` | Agua / refrigerante | `-3B1, -4B1` | `+` (`+24 V`), `-` (`0 V`), **`S` = `0 V` (nivel OK) / Abierto (nivel bajo)** |
@@ -82,7 +82,7 @@ Emplean 3 cables activos en conector M12 de 4 pines (**Aguja 2 NO se utiliza**):
 
 ## 5. Presostatos, Termostatos e Interruptores de Contaminación (2 Hilos)
 
-| ID en SimuPlant | Función | Códigos típicos | Pines y Umbrales con Histéresis |
+| ID en CircuitMay | Función | Códigos típicos | Pines y Umbrales con Histéresis |
 |---|---|---|---|
 | `SW-FILTER-CONTAM` | Contaminación de filtros | `-3B2..-3B8, -4B2..-4B8, -5B9..-5B12` | `1`: `0 V` · `2`: `0 V` cuando contaminado / Abierto cuando limpio |
 | `TSW-92-87C` | Termostato bombas / giro | `-2B20..-2B27, -3B14/-15, -4B14/-15` | `1`: `0 V` · `2`: **Cierra a ≥ 92 °C** (`0 V`) y **abre a ≤ 87 °C** |
@@ -106,7 +106,7 @@ Todos los interruptores basculantes incluyen dos LEDs independientes (`7 (+) / 8
 
 ## 7. Válvulas Hidráulicas Proporcionales y ON/OFF (`24 VDC`)
 
-| ID en SimuPlant | Descripción | Códigos típicos | Resistencia bobina | Rango / Umbral |
+| ID en CircuitMay | Descripción | Códigos típicos | Resistencia bobina | Rango / Umbral |
 |---|---|---|---|---|
 | `VALVE-PROP-SERVO-23R` | Válvula proporcional bloque servo | `-2Y1..-2Y16` | `23 Ω` | `0–650 mA` |
 | `VALVE-PROP-PUMP-650` | Bomba de válvula proporcional | `-3Y2, -3Y3, -3Y6, -4Y2..-4Y6` | `23 Ω` | `150–650 mA` |
@@ -120,7 +120,7 @@ Todos los interruptores basculantes incluyen dos LEDs independientes (`7 (+) / 8
 
 ## 8. Relés, Diodos de Potencia y Conversor DC-DC `24 V / 12 V`
 
-| ID en SimuPlant | Función | Códigos típicos | Pines y Características |
+| ID en CircuitMay | Función | Códigos típicos | Pines y Características |
 |---|---|---|---|
 | `RELAY-SPDT-24V` | Relé auxiliar 1 contacto | `-1K1..-6K1, -1K32..-2K4` | Bobina `A1/A2` (`24 V`), contacto `11` COM / `12` NC / `14` NO |
 | `RELAY-DPDT-24V` | Relé auxiliar 2 contactos | `-1K5..-5K9` | Bobina `A1/A2` (`24 V`), contactos `11/12/14` y `21/22/24` |

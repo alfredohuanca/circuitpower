@@ -167,7 +167,7 @@ export function executeLadder(
 
 export function ladderToScl(networks: LadderNetwork[]): string {
   const lines: string[] = [
-    '// Exportado automáticamente desde editor Ladder (KOP) de SimuPlant',
+    '// Exportado automáticamente desde editor Ladder (KOP) de CircuitMay',
     '',
   ];
   networks.forEach((net, idx) => {

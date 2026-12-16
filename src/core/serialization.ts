@@ -1,5 +1,5 @@
 /**
- * Serialización versionada (.simuplant.json), autoguardado en IndexedDB y exportación SPICE/SVG.
+ * Serialización versionada (.circuitmay.json), autoguardado en IndexedDB y exportación SPICE/SVG.
  */
 
 import { extractNetlist } from './netlist';
@@ -13,7 +13,7 @@ export function createEmptyProject(title = 'Nuevo Proyecto'): Project {
     version: PROJECT_SCHEMA_VERSION,
     metadata: {
       title,
-      author: 'Usuario SimuPlant',
+      author: 'Usuario CircuitMay',
       date: new Date().toISOString().slice(0, 10),
       revision: '1.0',
     },
@@ -72,7 +72,7 @@ export function serializeProject(project: Project): string {
 export function deserializeProject(json: string): Project {
   const parsed = JSON.parse(json) as Partial<Project>;
   if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.sheets) || parsed.sheets.length === 0) {
-    throw new Error('Archivo .simuplant.json inválido o corrupto.');
+    throw new Error('Archivo .circuitmay.json inválido o corrupto.');
   }
   const base = createEmptyProject();
   return {
@@ -106,7 +106,7 @@ export function exportToSpiceNetlist(
 ): string {
   const netlist = extractNetlist(sheet, getDef);
   const lines: string[] = [
-    `* SimuPlant Netlist SPICE — ${project.metadata.title}`,
+    `* CircuitMay Netlist SPICE — ${project.metadata.title}`,
     `* Fecha: ${project.metadata.date} | Hoja: ${sheet.name}`,
     '',
   ];
@@ -167,7 +167,7 @@ export function exportToSpiceNetlist(
 
 // --- Autoguardado en IndexedDB (100% navegador, degradación elegante en Node/tests) ---
 
-const IDB_NAME = 'SimuPlantDB';
+const IDB_NAME = 'CircuitMayDB';
 const IDB_STORE = 'autosave';
 const IDB_KEY = 'currentProject';
 

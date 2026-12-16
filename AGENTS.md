@@ -1,6 +1,6 @@
-# AGENTS.md — Contexto Portable de SimuPlant para Google Antigravity
+# AGENTS.md — Contexto Portable de CircuitMay para Google Antigravity
 
-Este archivo resume el estado completo del proyecto **SimuPlant** para continuar el desarrollo en cualquier computadora con Google Antigravity sin perder contexto.
+Este archivo resume el estado completo del proyecto **CircuitMay** para continuar el desarrollo en cualquier computadora con Google Antigravity sin perder contexto.
 
 ## 1. Visión y Reglas del Proyecto
 - Especificación maestra completa: ver `prompt_simulador_electronico_etapa1.md`.
@@ -15,7 +15,7 @@ Este archivo resume el estado completo del proyecto **SimuPlant** para continuar
 - `npm run test` — **29 / 29 pruebas** aprobadas (`src/tests/acceptance.test.ts` + `src/tests/plc.test.ts`).
 
 ### Arquitectura implementada
-- `src/core/`: modelo multi-hoja (`types.ts`), layout dinámico de controladores (`controllerLayout.ts`), geometría y cruces/fusión de tramos colineales (`geometry.ts`), prefijos SI (`si.ts`), extractor de netlist Union-Find (`netlist.ts`), ERC (`erc.ts`), serialización `.simuplant.json` + IndexedDB + exportador SPICE `.cir` (`serialization.ts`).
+- `src/core/`: modelo multi-hoja (`types.ts`), layout dinámico de controladores (`controllerLayout.ts`), geometría y cruces/fusión de tramos colineales (`geometry.ts`), prefijos SI (`si.ts`), extractor de netlist Union-Find (`netlist.ts`), ERC (`erc.ts`), serialización `.circuitmay.json` + IndexedDB + exportador SPICE `.cir` (`serialization.ts`).
 - `src/engine/`: solver MNA (`mnaMatrix.ts`), LU con pivoteo parcial y diagnóstico de lazos/singularidad (`linearSolver.ts`), motor transitorio Trapezoidal / Backward Euler + Newton-Raphson + digital (`simulator.ts`), solver KCL de corriente exacta por segmento de cable (`wireFlow.ts`), Web Worker (`worker.ts`, `useSimulationWorker.ts`).
 - `src/models/`: modelos no lineales C1 (`semiconductors.ts`: diodo Shockley/Zener, BJT, MOSFET, IGBT) y modelos industriales de sensores, interruptores, relés, válvulas, DC-DC y controladores (`industrial.ts`).
 - `src/library/`: registro extensible con plugins (`registry.ts`), plantillas de pines/parámetros (`templates.ts`), catálogo por datos de **≥ 280 componentes** (`catalogData.ts`, incluyendo **38 dispositivos industriales** y marcadores deshabilitados de Etapa 2/3) y hojas de datos técnicas integradas (`datasheets.ts`).

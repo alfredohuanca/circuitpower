@@ -18,7 +18,7 @@ class ErrorBoundary extends React.Component<
     if (this.state.error) {
       return (
         <div style={{ padding: 24, color: '#fca5a5', background: '#10141b', fontFamily: 'monospace' }}>
-          <h2>Error inesperado en SimuPlant</h2>
+          <h2>Error inesperado en CircuitMay</h2>
           <pre style={{ whiteSpace: 'pre-wrap', color: '#e2e8f0' }}>
             {this.state.error.message}
             {'\n'}

@@ -1,6 +1,6 @@
-# SimuPlant — Simulador Electrónico y de Potencia Web (Etapa 1)
+# CircuitMay — Simulador Electrónico y de Potencia Web (Etapa 1)
 
-**SimuPlant** es una aplicación web 100 % cliente (sin backend, desplegable como sitio estático) para el diseño de esquemas y simulación interactiva de electrónica analógica, digital y de potencia.
+**CircuitMay** es una aplicación web 100 % cliente (sin backend, desplegable como sitio estático) para el diseño de esquemas y simulación interactiva de electrónica analógica, digital y de potencia.
 
 Combina el **flujo de trabajo CAD de Proteus ISIS** (Barra de Modos, ventana *Overview*, Selector de Objetos `DEVICES`, diálogo *Elegir Dispositivos* con `P`, rotación/espejado previo a la colocación, cables ortogonales, propiedades por doble clic y cajetín normalizado) con la **visualización interactiva en tiempo real de Falstad** (cables coloreados por voltaje verde/gris/rojo, puntos amarillos animados de corriente, modo de potencia y osciloscopios apilables).
 
@@ -103,7 +103,7 @@ Ejecuta `npm run test` para verificar automáticamente:
 6. Medio puente IGBT a 5 kHz (50 % duty, tiempo muerto) + carga RL con corriente triangular.
 7. Puente trifásico IGBT con carga RL trifásica y corrientes equilibradas.
 8. Circuito digital: contador 4 bits + reloj + display de 7 segmentos.
-9. Guardar/abrir `.simuplant.json` (round-trip idéntico).
+9. Guardar/abrir `.circuitmay.json` (round-trip idéntico).
 10. Catálogo ≥ 250 componentes, ≥ 25 circuitos de ejemplo y detección ERC.
 
 ---

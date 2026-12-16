@@ -1,5 +1,5 @@
 /**
- * Visor de Hoja de Datos / Manual Técnico del Componente dentro de SimuPlant.
+ * Visor de Hoja de Datos / Manual Técnico del Componente dentro de CircuitMay.
  * Se abre desde PickDevicesDialog, PropertiesDialog o el menú contextual del esquema.
  */
 
@@ -242,7 +242,7 @@ export const DatasheetDialog: React.FC = () => {
           </section>
 
           <section className="ds-section ds-simu-tip">
-            <h4>Cómo probarlo en SimuPlant</h4>
+            <h4>Cómo probarlo en CircuitMay</h4>
             <p>{ds.simuplantGuide}</p>
           </section>
         </div>

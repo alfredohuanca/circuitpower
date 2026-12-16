@@ -1,5 +1,5 @@
 /**
- * Pruebas unitarias e integración eléctrica del ecosistema PLC Modular de SimuPlant:
+ * Pruebas unitarias e integración eléctrica del ecosistema PLC Modular de CircuitMay:
  * - Escalado analógico Siemens 0..27648 y detección de rotura de hilo (< 3,6 mA)
  * - Compilador/intérprete SCL (IEC 61131-3: IF/ELSIF, TON, CTU, R_TRIG, FC105, SCALE_X)
  * - Transpilador AWL/STL (STEP 7 S7-300/400) -> SCL e importador CSV de tags
@@ -28,7 +28,7 @@ import { createPlcMemory } from '../plc/memory';
 import { compileScl, executeScl } from '../plc/sclParser';
 import { drawComponentSymbol } from '../symbols/drawSymbol';
 
-describe('Ecosistema PLC Modular — SimuPlant', () => {
+describe('Ecosistema PLC Modular — CircuitMay', () => {
   it('1. Escalado analógico Siemens 0..27648 y rotura de lazo 4–20 mA', () => {
     expect(maToSiemensCounts(4.0)).toEqual({ counts: 0, wireBreak: false, overflow: false });
     expect(maToSiemensCounts(12.0)).toEqual({ counts: 13824, wireBreak: false, overflow: false });

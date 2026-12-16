@@ -1,5 +1,5 @@
 /**
- * Hojas de Datos / Manuales Técnicos para los dispositivos industriales de SimuPlant.
+ * Hojas de Datos / Manuales Técnicos para los dispositivos industriales de CircuitMay.
  * Redacción original en español enfocada en diagnóstico eléctrico, pinout, calibración
  * y pruebas dentro del simulador.
  */
@@ -1285,7 +1285,7 @@ export function getDatasheetForDefinition(def: ComponentDefinition): ComponentDa
     };
   }
 
-  // Fallback estructurado para cualquier otro componente del catálogo SimuPlant
+  // Fallback estructurado para cualquier otro componente del catálogo CircuitMay
   return {
     defId: def.id,
     title: `${def.name} — ${def.subcategory}`,
@@ -1295,7 +1295,7 @@ export function getDatasheetForDefinition(def: ComponentDefinition): ComponentDa
     connectorInfo: def.packageName ?? 'Estándar de esquema eléctrico',
     summary: def.description,
     principle:
-      'Componente modelado en el motor nodal MNA de SimuPlant respetando leyes de Kirchhoff, polaridad y parámetros editables por el usuario.',
+      'Componente modelado en el motor nodal MNA de CircuitMay respetando leyes de Kirchhoff, polaridad y parámetros editables por el usuario.',
     specs: def.params.map((p) => ({
       label: p.label,
       value: `${p.defaultValue}${p.unit ? ` ${p.unit}` : ''}`,
@@ -1363,7 +1363,7 @@ export function datasheetToMarkdown(ds: ComponentDatasheet): string {
     '## Seguridad',
     ds.safetyNotes,
     '',
-    '## Prueba en SimuPlant',
+    '## Prueba en CircuitMay',
     ds.simuplantGuide
   );
 

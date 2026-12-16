@@ -1,5 +1,5 @@
 /**
- * Tipos del ecosistema PLC Modular de SimuPlant (perfiles S7 / IEC 61131-3 + Puente Online).
+ * Tipos del ecosistema PLC Modular de CircuitMay (perfiles S7 / IEC 61131-3 + Puente Online).
  * Libre de dependencias de DOM, React o Node para ejecutarse en el Web Worker y en pruebas.
  */
 
