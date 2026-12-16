@@ -10,7 +10,7 @@ export interface SimController {
   reset: () => void;
   step: () => void;
   runTo: (targetTime: number) => void;
-  sendLiveState: (componentId: string, patch: Record<string, number | boolean>) => void;
+  sendLiveState: (componentId: string, patch: Record<string, number | boolean | string>) => void;
 }
 
 export function useSimulationWorker(): SimController {

@@ -127,6 +127,11 @@ export type ModelType =
   | 'wattmeter'
   | 'probe_v'
   | 'probe_i'
+  | 'sensor_4_20ma'
+  | 'sensor_volt'
+  | 'valve_prop'
+  | 'valve_onoff'
+  | 'industrial_controller'
   | 'ground'
   | 'vcc'
   | 'terminal'
@@ -166,8 +171,8 @@ export interface ComponentInstance {
   mirrorX: boolean;
   mirrorY: boolean;
   params: Record<string, number | string | boolean>;
-  /** Estado interactivo en vivo (ej. interruptor cerrado, posición de potenciómetro 0..1) */
-  liveState?: Record<string, number | boolean>;
+  /** Estado interactivo en vivo (ej. interruptor cerrado, posición de potenciómetro 0..1, fuente de mando) */
+  liveState?: Record<string, number | boolean | string>;
 }
 
 export interface Wire {

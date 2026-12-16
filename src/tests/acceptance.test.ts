@@ -278,4 +278,162 @@ describe('Pruebas de aceptación — SimuPlant Etapa 1', () => {
     // w4 va a GND stub (6,12)->(6,13): corriente nula (rama muerta de referencia)
     expect(Math.abs(fr.wireSegmentCurrents?.['w4']?.[0] ?? 0)).toBeLessThan(1e-5);
   });
+
+  it('11. Sensor industrial de temperatura 2 hilos 4–20 mA (-50..150 °C): curva lineal y protección de lazo', () => {
+    const def = getDefinitionById('sensor_temp_4_20ma');
+    expect(def).toBeDefined();
+    expect(def?.category).toBe('Sensores y Actuadores Industriales');
+
+    const ex = getExample('industrial_temp_4_20ma');
+    const proj = ex.build();
+    const sim = new CircuitSimulator();
+    const errs = sim.loadCircuit(proj.sheets[0], getDefinitionById);
+    expect(errs).toHaveLength(0);
+
+    // Verificar tabla exacta de calibración (-50 °C -> 4 mA hasta 150 °C -> 20 mA, 0.08 mA/°C)
+    const table: [number, number][] = [
+      [-50, 4.0],
+      [-20, 6.4],
+      [0, 8.0],
+      [20, 9.6],
+      [50, 12.0],
+      [100, 16.0],
+      [150, 20.0],
+    ];
+
+    for (const [tempC, expectedMa] of table) {
+      sim.updateLiveState('b10', { value: tempC });
+      sim.step(200e-6);
+      const fr = sim.buildFrame();
+      expect(fr.errors).toHaveLength(0);
+      const loopMa = fr.componentCurrents['b10'] * 1000;
+      const vShunt = fr.pinVoltages['r_ai'][0] - fr.pinVoltages['r_ai'][1];
+      expect(loopMa).toBeCloseTo(expectedMa, 2);
+      expect(vShunt).toBeCloseTo((expectedMa / 1000) * 250, 2);
+      expect(fr.visualStates['b10']?.saturated).toBe(false);
+    }
+
+    // Sin alimentación (0 V): el transmisor de 2 hilos no debe inventar corriente
+    const unpowered = ex.build();
+    const v24 = unpowered.sheets[0].components.find((c) => c.id === 'v24');
+    if (v24) v24.params.voltage = 0;
+    const simOff = new CircuitSimulator();
+    simOff.loadCircuit(unpowered.sheets[0], getDefinitionById);
+    simOff.step(200e-6);
+    const frOff = simOff.buildFrame();
+    expect(Math.abs(frOff.componentCurrents['b10'])).toBeLessThan(1e-5);
+    expect(frOff.visualStates['b10']?.saturated).toBe(true);
+  });
+
+  it('12. Controladores industriales (8 perfiles abiertos): lazo 4–20 mA -> DO ON/OFF + PWM proporcional con dither', () => {
+    const expectedIds = [
+      'ctrl_mobile_hyd',
+      'ctrl_heavy_ecm',
+      'ctrl_heavy_eng',
+      'ctrl_rig_io',
+      'ctrl_pump_epc',
+      'ctrl_prop_bod',
+      'ctrl_mining_50',
+      'ctrl_compact_m12',
+    ];
+    for (const id of expectedIds) {
+      const def = getDefinitionById(id);
+      expect(def).toBeDefined();
+      expect(def?.category).toBe('Controladores Industriales y Móviles');
+    }
+
+    const ex = getExample('industrial_controller_4_20ma_prop');
+    const proj = ex.build();
+    const sim = new CircuitSimulator();
+    const dt = 200e-6;
+    sim.setConfig({ dt, integration: 'trapezoidal' });
+    const errs = sim.loadCircuit(proj.sheets[0], getDefinitionById);
+    expect(errs).toHaveLength(0);
+
+    // 1) A -50 °C (4 mA -> cmd = 0 %): DO_ON apagado, válvula proporcional cerrada (0 mA)
+    sim.updateLiveState('b10', { value: -50 });
+    let fr = sim.runTo(0.06, dt);
+    expect(fr.errors).toHaveLength(0);
+    expect(Number(fr.visualStates['a1']?.aiMa ?? 0)).toBeCloseTo(4.0, 1);
+    expect(fr.visualStates['a1']?.doActive).toBe(false);
+    expect(fr.visualStates['y1']?.open).toBe(false);
+    expect(Number(fr.visualStates['y2']?.currentMa ?? 0)).toBeLessThan(20);
+
+    // 2) A 20 °C (9.6 mA -> cmd = 35 % < 50 %): DO_ON sigue apagado, Y2 regula ~445 mA
+    sim.updateLiveState('b10', { value: 20 });
+    fr = sim.runTo(0.22, dt);
+    expect(Number(fr.visualStates['a1']?.aiMa ?? 0)).toBeCloseTo(9.6, 1);
+    expect(fr.visualStates['a1']?.doActive).toBe(false);
+    const i20 = Number(fr.visualStates['y2']?.currentMa ?? 0);
+    expect(i20).toBeGreaterThan(360);
+    expect(i20).toBeLessThan(530);
+
+    // 3) A 150 °C (20 mA -> cmd = 100 %): DO_ON encendido, Y1 abierta, Y2 regula ~900 mA
+    sim.updateLiveState('b10', { value: 150 });
+    fr = sim.runTo(0.42, dt);
+    expect(Number(fr.visualStates['a1']?.aiMa ?? 0)).toBeCloseTo(20.0, 1);
+    expect(fr.visualStates['a1']?.doActive).toBe(true);
+    expect(fr.visualStates['y1']?.open).toBe(true);
+    const i150 = Number(fr.visualStates['y2']?.currentMa ?? 0);
+    expect(i150).toBeGreaterThan(780);
+    expect(i150).toBeLessThan(1020);
+    expect(Number(fr.visualStates['y2']?.openingPct ?? 0)).toBeGreaterThan(85);
+
+    // 4) Histéresis ON/OFF: bajar a 40 °C (cmd = 45 % entre off=40% y on=50%) debe mantener DO_ON encendido
+    sim.updateLiveState('b10', { value: 40 });
+    fr = sim.runTo(0.50, dt);
+    expect(fr.visualStates['a1']?.doActive).toBe(true);
+
+    // 5) Sin alimentación (V24 = 0 V): pasa a estado seguro
+    const unpowered = ex.build();
+    const v24 = unpowered.sheets[0].components.find((c) => c.id === 'v24');
+    if (v24) v24.params.voltage = 0;
+    const simOff = new CircuitSimulator();
+    simOff.loadCircuit(unpowered.sheets[0], getDefinitionById);
+    const frOff = simOff.runTo(0.02, dt);
+    expect(frOff.visualStates['a1']?.powered).toBe(false);
+    expect(frOff.visualStates['a1']?.doActive).toBe(false);
+    expect(Number(frOff.visualStates['y2']?.currentMa ?? 0)).toBeLessThan(5);
+  });
+
+  it('13. Controlador multi-entrada: 0.2–4.8 V, entrada PWM 500 Hz, entrada de frecuencia Hz y consigna manual', () => {
+    const ex = getExample('industrial_ecm_multi_input');
+    const proj = ex.build();
+    const sim = new CircuitSimulator();
+    const dt = 50e-6;
+    sim.setConfig({ dt, integration: 'trapezoidal' });
+    const errs = sim.loadCircuit(proj.sheets[0], getDefinitionById);
+    expect(errs).toHaveLength(0);
+
+    // 1) Modo AI_V (0.2–4.8 V): sensor B2 en 150/250 bar (60 % -> ~2.96 V) alimentado desde VREF=5V
+    let fr = sim.runTo(0.18, dt);
+    expect(fr.errors).toHaveLength(0);
+    expect(fr.visualStates['b2']?.powered).toBe(true);
+    expect(Number(fr.visualStates['a1']?.aiV ?? 0)).toBeCloseTo(2.96, 1);
+    expect(Number(fr.visualStates['a1']?.activeCmd ?? 0)).toBeCloseTo(0.6, 1);
+    const iAiV = Number(fr.visualStates['y1']?.currentMa ?? 0);
+    expect(iAiV).toBeGreaterThan(520);
+    expect(iAiV).toBeLessThan(720);
+
+    // 2) Cambiar en vivo a entrada PWM (500 Hz, 60 % duty -> ~58 % normalizado en banda 5–95 %)
+    sim.updateLiveState('a1', { controlSource: 'in_pwm' });
+    fr = sim.runTo(0.32, dt);
+    expect(Number(fr.visualStates['a1']?.inPwmDuty ?? 0)).toBeCloseTo(0.6, 1);
+    expect(Number(fr.visualStates['a1']?.activeCmd ?? 0)).toBeGreaterThan(0.5);
+    expect(Number(fr.visualStates['y1']?.currentMa ?? 0)).toBeGreaterThan(500);
+
+    // 3) Cambiar en vivo a entrada de frecuencia (400 Hz / 1000 Hz max -> cmd = 0.40)
+    sim.updateLiveState('a1', { controlSource: 'in_freq' });
+    fr = sim.runTo(0.46, dt);
+    expect(Number(fr.visualStates['a1']?.inFreqHz ?? 0)).toBeCloseTo(400, -1);
+    expect(Number(fr.visualStates['a1']?.activeCmd ?? 0)).toBeCloseTo(0.4, 1);
+    expect(Number(fr.visualStates['y1']?.currentMa ?? 0)).toBeGreaterThan(400);
+    expect(Number(fr.visualStates['y1']?.currentMa ?? 0)).toBeLessThan(580);
+
+    // 4) Cambiar en vivo a consigna manual 85 %
+    sim.updateLiveState('a1', { controlSource: 'manual', manualCmd: 0.85 });
+    fr = sim.runTo(0.60, dt);
+    expect(Number(fr.visualStates['a1']?.activeCmd ?? 0)).toBeCloseTo(0.85, 2);
+    expect(Number(fr.visualStates['y1']?.currentMa ?? 0)).toBeGreaterThan(700);
+  });
 });

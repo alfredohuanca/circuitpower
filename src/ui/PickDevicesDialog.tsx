@@ -28,17 +28,26 @@ function SymbolPreviewCanvas({ def }: { def: ComponentDefinition | null }) {
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
+    const dpr = Math.max(1, window.devicePixelRatio || 1);
+    const w = 220;
+    const h = 150;
+    const backingW = Math.round(w * dpr);
+    const backingH = Math.round(h * dpr);
+    if (canvas.width !== backingW || canvas.height !== backingH) {
+      canvas.width = backingW;
+      canvas.height = backingH;
+    }
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
-    const w = canvas.width;
-    const h = canvas.height;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.fillStyle = theme === 'dark' ? '#0b0f14' : '#f8fafc';
     ctx.fillRect(0, 0, w, h);
 
     if (!def) return;
     ctx.save();
     ctx.translate(w / 2, h / 2);
-    const scale = def.pins.length > 6 ? 15 : 24;
+    const scale =
+      def.symbolId === 'industrial_controller' ? 12 : def.pins.length > 6 ? 15 : 24;
     drawComponentSymbol(ctx, def, {
       standard,
       strokeColor: theme === 'dark' ? '#38bdf8' : '#0f172a',
@@ -47,7 +56,13 @@ function SymbolPreviewCanvas({ def }: { def: ComponentDefinition | null }) {
     ctx.restore();
   }, [def, standard, theme]);
 
-  return <canvas ref={canvasRef} width={220} height={150} className="preview-canvas" />;
+  return (
+    <canvas
+      ref={canvasRef}
+      style={{ width: 220, height: 150 }}
+      className="preview-canvas"
+    />
+  );
 }
 
 export const PickDevicesDialog: React.FC = () => {

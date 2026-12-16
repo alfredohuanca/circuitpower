@@ -73,6 +73,8 @@ export function runERC(
     const pinPositions = getComponentPinPositions(comp, def);
 
     for (let i = 0; i < nodes.length; i++) {
+      // En controladores industriales multipropósito solo V+ (0) y GND (1) son obligatorios; las E/S son opcionales
+      if (def.modelType === 'industrial_controller' && i > 1) continue;
       const n = nodes[i];
       if (n !== 0 && (netlist.nodePinCounts[n] ?? 0) <= 1) {
         // Sondas y terminales pueden ser de 1 pin si están conectadas a un cable,

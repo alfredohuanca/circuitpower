@@ -11,9 +11,14 @@ import {
   PARAMS_DIODE,
   PARAMS_IGBT,
   PARAMS_INDUCTOR,
+  PARAMS_INDUSTRIAL_CTRL,
   PARAMS_MOSFET,
   PARAMS_PWM,
   PARAMS_RESISTOR,
+  PARAMS_SENSOR_TEMP_4_20MA,
+  PARAMS_SENSOR_VOLT,
+  PARAMS_VALVE_ONOFF,
+  PARAMS_VALVE_PROP,
   PARAMS_VSRC_AC,
   PARAMS_VSRC_DC,
   PARAMS_ZENER,
@@ -35,13 +40,17 @@ import {
   PINS_GATE_2,
   PINS_IGBT_3PH,
   PINS_IGBT_HB,
+  PINS_INDUSTRIAL_CTRL,
   PINS_LOGIC_IN,
   PINS_LOGIC_PROBE,
   PINS_OPAMP,
   PINS_POT,
   PINS_REGULATOR,
   PINS_RELAY,
+  PINS_SENSOR_2W,
+  PINS_SENSOR_3W,
   PINS_SPDT,
+  PINS_VALVE_2V,
 } from './templates';
 
 // Helpers compactos para definir familias por datos sin duplicar boilerplate
@@ -2375,6 +2384,232 @@ function makeExtendedCommercialParts(): ComponentDefinition[] {
   return list;
 }
 
+function makeIndustrialSensorsAndActuators(): ComponentDefinition[] {
+  return [
+    {
+      id: 'sensor_temp_4_20ma',
+      name: 'TT-4-20mA',
+      category: 'Sensores y Actuadores Industriales',
+      subcategory: 'Sensores de Temperatura (4-20 mA)',
+      manufacturer: 'ifm / Industrial IEC',
+      library: 'IND_SENSORS',
+      description:
+        'Transmisor industrial de temperatura 2 hilos 4–20 mA (-50 a 150 °C, 0,08 mA/°C, conector M12, alimentación en lazo 10–30 VDC)',
+      aliases: [
+        'temperatura',
+        'sensor',
+        'transmisor',
+        '4-20ma',
+        '4-20 ma',
+        'pt100',
+        'ifm',
+        '3b10',
+        'b10',
+        'lazo de corriente',
+        'industrial',
+        'm12',
+        'plc',
+        'analogico',
+      ],
+      refPrefix: 'B',
+      iec81346Prefix: 'B',
+      symbolId: 'sensor_temp_4_20ma',
+      packageName: 'M12 4-Pin (Pin 1: L+, Pin 2: OUT)',
+      pins: PINS_SENSOR_2W,
+      params: PARAMS_SENSOR_TEMP_4_20MA(20, -50, 150),
+      modelType: 'sensor_4_20ma',
+      fixedParams: {
+        quantityLabel: 'Temperatura',
+        unit: '°C',
+      },
+    },
+    {
+      id: 'sensor_volt_02_48v',
+      name: 'SENS-V-02-48',
+      category: 'Sensores y Actuadores Industriales',
+      subcategory: 'Sensores Analógicos (0.2-4.8 V)',
+      manufacturer: 'SimuPlant Industrial (Arquitectura Abierta)',
+      library: 'IND_SENSORS',
+      description:
+        'Transmisor analógico ratiométrico 3 hilos 0,2–4,8 V (0–250 bar, alimentación 5 V / VREF)',
+      aliases: [
+        'presion',
+        'sensor voltaje',
+        '0.2-4.8v',
+        '0.5-4.5v',
+        'transductor',
+        'ratiometrico',
+        'analogico',
+        '3 hilos',
+      ],
+      refPrefix: 'B',
+      iec81346Prefix: 'B',
+      symbolId: 'sensor_volt',
+      packageName: 'M12 / Deutsch DT 3-Pin',
+      pins: PINS_SENSOR_3W,
+      params: PARAMS_SENSOR_VOLT(125, 0, 250, 0.2, 4.8),
+      modelType: 'sensor_volt',
+      fixedParams: {
+        quantityLabel: 'Presión',
+        unit: 'bar',
+      },
+    },
+    {
+      id: 'valve_prop_24v',
+      name: 'PROP-VALVE-24V',
+      category: 'Sensores y Actuadores Industriales',
+      subcategory: 'Actuadores Hidráulicos',
+      manufacturer: 'SimuPlant Industrial (Arquitectura Abierta)',
+      library: 'IND_ACTUATORS',
+      description:
+        'Válvula hidráulica proporcional 24 VDC (bobina R=14 Ω, L=35 mH, rango de apertura 200–800 mA, compatible PWM con dither)',
+      aliases: [
+        'valvula proporcional',
+        'hidraulica',
+        'epc',
+        'solenoide proporcional',
+        'bobina pwm',
+        'proportional valve',
+        'dither',
+      ],
+      refPrefix: 'Y',
+      iec81346Prefix: 'Y',
+      symbolId: 'valve_prop',
+      packageName: 'DIN 43650 / Deutsch DT04-2P',
+      pins: PINS_VALVE_2V,
+      params: PARAMS_VALVE_PROP(14, 0.035, 0.2, 0.8),
+      modelType: 'valve_prop',
+    },
+    {
+      id: 'valve_onoff_24v',
+      name: 'SOL-ONOFF-24V',
+      category: 'Sensores y Actuadores Industriales',
+      subcategory: 'Actuadores Hidráulicos',
+      manufacturer: 'SimuPlant Industrial (Arquitectura Abierta)',
+      library: 'IND_ACTUATORS',
+      description:
+        'Electroválvula hidráulica todo/nada ON/OFF 24 VDC (bobina R=24 Ω, L=40 mH, umbral activación 14 V)',
+      aliases: [
+        'electrovalvula',
+        'valvula on off',
+        'solenoide',
+        'hidraulica',
+        '24vdc',
+      ],
+      refPrefix: 'Y',
+      iec81346Prefix: 'Y',
+      symbolId: 'valve_onoff',
+      packageName: 'DIN 43650 2-Pin',
+      pins: PINS_VALVE_2V,
+      params: PARAMS_VALVE_ONOFF(24, 0.04, 14, 6),
+      modelType: 'valve_onoff',
+    },
+  ];
+}
+
+function makeIndustrialControllers(): ComponentDefinition[] {
+  const specs: Array<{
+    id: string;
+    name: string;
+    sub: string;
+    desc: string;
+    aliases: string[];
+    pkg: string;
+    defaults: Parameters<typeof PARAMS_INDUSTRIAL_CTRL>[0];
+  }> = [
+    {
+      id: 'ctrl_mobile_hyd',
+      name: 'SP-HYD-47',
+      sub: 'Hidráulica Móvil',
+      desc: 'Controlador móvil compacto de arquitectura abierta tipo PLC IEC 61131-3 para hidráulica (perfil funcional equivalente a serie DIGSY): 8–32 VDC, VREF 10 V, entradas 4–20 mA / 0,2–4,8 V / PWM / frecuencia, salida DO ON/OFF y PWM proporcional con dither 100 Hz ±35 mA (200–1200 mA).',
+      aliases: ['digsy', 'inter control', 'compact', 'fusion', 'codesys', 'hidraulica movil', '4-20ma', 'pwm', 'frecuencia', 'proporcional', 'plc movil'],
+      pkg: 'Aluminio IP6K9K 47-I/O (Perfil Abierto)',
+      defaults: { vRef: 10, pwmFreq: 160, ditherFreq: 100, ditherAmp: 0.035, iMinProp: 0.2, iMaxProp: 1.2, vMinSupply: 8.5 },
+    },
+    {
+      id: 'ctrl_heavy_ecm',
+      name: 'SP-ECM-A4',
+      sub: 'ECM Maquinaria Pesada',
+      desc: 'Módulo electrónico de control de transmisión y máquina pesada (perfil funcional equivalente a ECM serie A4/A5): 24 VDC, VREF 8 V para sensores PWM 500 Hz (banda 5–95 %), entradas 4–20 mA / 0,2–4,8 V / frecuencia MPU, salidas DO y PWM proporcional 150 Hz con dither (200–1000 mA).',
+      aliases: ['cat', 'caterpillar', 'ecm', 'adem', 'a4', 'a5', '8v', 'pwm 500hz', 'transmision', 'maquinaria pesada', 'proporcional'],
+      pkg: 'Carcasa Sellada 70/120-Pin (Perfil Abierto)',
+      defaults: { controlSource: 'in_pwm', vRef: 8, pwmFreq: 150, ditherFreq: 100, ditherAmp: 0.03, iMinProp: 0.2, iMaxProp: 1.0, pwmMin: 0.05, pwmMax: 0.95, vMinSupply: 9.0 },
+    },
+    {
+      id: 'ctrl_heavy_eng',
+      name: 'SP-ECM-5V',
+      sub: 'ECM Maquinaria Pesada',
+      desc: 'Controlador de implementos y motor para maquinaria pesada (perfil funcional equivalente a ECM analógico 5 V): VREF +5 V regulada, entradas 0,2–4,8 V / 4–20 mA / PWM / frecuencia, salida DO ON/OFF y PWM proporcional 200 Hz con dither (250–1200 mA).',
+      aliases: ['cat', 'caterpillar', 'ecm', 'implementos', '5v', '0.2-4.8v', '4-20ma', 'pwm', 'proporcional'],
+      pkg: 'Carcasa Sellada 70-Pin (Perfil Abierto)',
+      defaults: { controlSource: 'ai_v', vRef: 5, pwmFreq: 200, ditherFreq: 120, ditherAmp: 0.035, iMinProp: 0.25, iMaxProp: 1.2, vInMin: 0.2, vInMax: 4.8, vMinSupply: 9.0 },
+    },
+    {
+      id: 'ctrl_rig_io',
+      name: 'SP-RIG-IO',
+      sub: 'Minería y Perforación',
+      desc: 'Módulo I/O distribuido CAN de arquitectura abierta para equipos de perforación minera (perfil funcional equivalente a nodos RCS D510/D511): 24 VDC (mín. 16 V), VREF 5 V, entradas 4–20 mA / 0,2–4,8 V / PWM / frecuencia, salidas DO y PWM proporcional 140 Hz hasta 1500 mA con diagnóstico.',
+      aliases: ['epiroc', 'atlas copco', 'rcs', 'd510', 'd511', 'd501', 'd551', 'perforadora', 'mineria', 'canopen', '4-20ma', 'proporcional'],
+      pkg: 'Módulo IP67 M12/CAN (Perfil Abierto)',
+      defaults: { vRef: 5, pwmFreq: 140, ditherFreq: 100, ditherAmp: 0.04, iMinProp: 0.2, iMaxProp: 1.5, vMinSupply: 16.0 },
+    },
+    {
+      id: 'ctrl_pump_epc',
+      name: 'SP-EPC-24',
+      sub: 'Control de Bombas EPC',
+      desc: 'Controlador electrohidráulico de bomba y válvulas EPC para excavadoras (perfil funcional equivalente a controladores OLSS/EPC): 24 VDC, VREF +5 V para sensores de presión 0,5–4,5 V / 0,2–4,8 V, entradas 4–20 mA / PWM / frecuencia RPM, salida PWM con dither 140 Hz (150–800 mA).',
+      aliases: ['komatsu', 'epc', 'pc-epc', 'ls-epc', 'excavadora', 'bomba', '0.5-4.5v', '0.2-4.8v', 'olss', 'pwm', 'frecuencia'],
+      pkg: 'Módulo de Cabina 24 VDC (Perfil Abierto)',
+      defaults: { controlSource: 'ai_v', vRef: 5, pwmFreq: 200, ditherFreq: 140, ditherAmp: 0.025, iMinProp: 0.15, iMaxProp: 0.8, vInMin: 0.5, vInMax: 4.5, vMinSupply: 12.0 },
+    },
+    {
+      id: 'ctrl_prop_bod',
+      name: 'SP-PROP-RC',
+      sub: 'Hidráulica Móvil',
+      desc: 'Controlador electrohidráulico de precisión de arquitectura abierta (perfil funcional equivalente a plataformas RC/BODAS/PLUS+1): 9–32 VDC, VREF 5 V, entradas 4–20 mA / 0,2–4,8 V / PWM / frecuencia, salida DO y PWM de lazo cerrado 120 Hz hasta 1600 mA con dither ±45 mA.',
+      aliases: ['rexroth', 'bosch', 'bodas', 'rc', 'danfoss', 'plus+1', 'plus1', 'valvula proporcional', 'hidraulica', '4-20ma', 'pwm'],
+      pkg: 'Carcasa Aluminio IP67 (Perfil Abierto)',
+      defaults: { vRef: 5, pwmFreq: 120, ditherFreq: 100, ditherAmp: 0.045, iMinProp: 0.2, iMaxProp: 1.6, vMinSupply: 9.0 },
+    },
+    {
+      id: 'ctrl_mining_50',
+      name: 'SP-MIN-50',
+      sub: 'Minería y Perforación',
+      desc: 'ECU multipropósito reforzada para minería subterránea y cargadores LHD (perfil funcional equivalente a serie 5050/HY-TTC): 9–32 VDC, VREF 5 V, entradas 4–20 mA / 0,2–4,8 V / PWM / frecuencia, salidas DO y PWM proporcional 180 Hz hasta 1400 mA.',
+      aliases: ['sandvik', 'epec', '5050', 'ttcontrol', 'hy-ttc', 'mineria', 'lhd', 'jumbo', '4-20ma', 'pwm', 'frecuencia'],
+      pkg: 'Carcasa Aluminio IP67 65-Pin (Perfil Abierto)',
+      defaults: { vRef: 5, pwmFreq: 180, ditherFreq: 110, ditherAmp: 0.035, iMinProp: 0.2, iMaxProp: 1.4, vMinSupply: 9.0 },
+    },
+    {
+      id: 'ctrl_compact_m12',
+      name: 'SP-ECO-M12',
+      sub: 'PLC Móvil Compacto',
+      desc: 'Controlador móvil compacto con conectividad M12 de arquitectura abierta (perfil funcional equivalente a familia ecomatmobile): 8–32 VDC, VREF 5 V, entradas configurables 4–20 mA / 0,2–4,8 V / PWM / frecuencia, salidas DO y PWM proporcional 150 Hz (200–1000 mA).',
+      aliases: ['ifm', 'ecomatmobile', 'ecomat', 'cr', 'm12', 'plc movil', '4-20ma', '0.2-4.8v', 'pwm', 'frecuencia'],
+      pkg: 'Compacto M12 IP67 (Perfil Abierto)',
+      defaults: { vRef: 5, pwmFreq: 150, ditherFreq: 100, ditherAmp: 0.03, iMinProp: 0.2, iMaxProp: 1.0, vMinSupply: 8.5 },
+    },
+  ];
+
+  return specs.map((s) => ({
+    id: s.id,
+    name: s.name,
+    category: 'Controladores Industriales y Móviles',
+    subcategory: s.sub,
+    manufacturer: 'SimuPlant Industrial (Arquitectura Abierta)',
+    library: 'IND_CONTROLLERS',
+    description: s.desc,
+    aliases: s.aliases,
+    refPrefix: 'A',
+    iec81346Prefix: 'A',
+    symbolId: 'industrial_controller',
+    packageName: s.pkg,
+    pins: PINS_INDUSTRIAL_CTRL,
+    params: PARAMS_INDUSTRIAL_CTRL(s.defaults),
+    modelType: 'industrial_controller',
+  }));
+}
+
 export const BUILTIN_COMPONENTS: ComponentDefinition[] = [
   ...makeResistors(),
   ...makeCapacitorsAndInductors(),
@@ -2384,6 +2619,8 @@ export const BUILTIN_COMPONENTS: ComponentDefinition[] = [
   ...makeSwitchesAndElectromech(),
   ...makeDigital(),
   ...makeInstrumentationAndTerminals(),
+  ...makeIndustrialSensorsAndActuators(),
+  ...makeIndustrialControllers(),
   ...makeFutureStagePlaceholders(),
   ...makeExtendedCommercialParts(),
 ];

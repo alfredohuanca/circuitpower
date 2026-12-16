@@ -79,6 +79,9 @@ export interface AppState {
   contextMenu: ContextMenuState | null;
   favorites: string[];
   recentDevices: string[];
+  showLeftPanel: boolean;
+  showRightPanel: boolean;
+  presentationMode: boolean;
 
   // Estado de simulación Falstad
   running: boolean;
@@ -107,6 +110,12 @@ export interface AppState {
   setErcPanelOpen: (open: boolean) => void;
   setContextMenu: (cm: ContextMenuState | null) => void;
   toggleFavorite: (defId: string) => void;
+  setShowLeftPanel: (show: boolean) => void;
+  toggleLeftPanel: () => void;
+  setShowRightPanel: (show: boolean) => void;
+  toggleRightPanel: () => void;
+  setPresentationMode: (enabled: boolean) => void;
+  togglePresentationMode: () => void;
 
   // Paleta DEVICES
   addDeviceToPalette: (defId: string) => void;
@@ -116,7 +125,7 @@ export interface AppState {
   placeComponent: (defId: string, x: number, y: number) => ComponentInstance | null;
   moveComponents: (moves: Record<string, Point>, recordHistory?: boolean) => void;
   updateComponentParams: (compId: string, refDes: string, params: Record<string, number | string | boolean>) => void;
-  updateComponentLiveState: (compId: string, patch: Record<string, number | boolean>) => void;
+  updateComponentLiveState: (compId: string, patch: Record<string, number | boolean | string>) => void;
   rotateSelected: (delta: 90 | -90) => void;
   mirrorSelected: (axis: 'x' | 'y') => void;
   deleteSelected: () => void;
@@ -196,6 +205,9 @@ export const useAppStore = create<AppState>((set, get) => {
     contextMenu: null,
     favorites: ['res_generic', 'cap_ceramic', 'ind_generic', 'igbt_irg4pc50', 'igbt_half_bridge_mod'],
     recentDevices: ['res_generic', 'cap_ceramic', 'vsrc_dc', 'gnd'],
+    showLeftPanel: true,
+    showRightPanel: true,
+    presentationMode: false,
 
     running: true,
     colorMode: 'voltage',
@@ -214,6 +226,13 @@ export const useAppStore = create<AppState>((set, get) => {
     },
 
     setMode: (mode) => set({ mode, contextMenu: null }),
+    setShowLeftPanel: (show) => set({ showLeftPanel: show }),
+    toggleLeftPanel: () => set((s) => ({ showLeftPanel: !s.showLeftPanel })),
+    setShowRightPanel: (show) => set({ showRightPanel: show }),
+    toggleRightPanel: () => set((s) => ({ showRightPanel: !s.showRightPanel })),
+    setPresentationMode: (enabled) => set({ presentationMode: enabled, contextMenu: null }),
+    togglePresentationMode: () =>
+      set((s) => ({ presentationMode: !s.presentationMode, contextMenu: null })),
     setSelectedDeviceId: (defId) =>
       set({
         selectedDeviceId: defId,

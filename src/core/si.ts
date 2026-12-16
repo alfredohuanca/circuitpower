@@ -38,7 +38,7 @@ export function parseSI(input: string | number): number {
 
   // Formato estándar: número + prefijo opcional + unidad opcional (Ω, F, H, V, A, Hz, s, W)
   const stdMatch = trimmed.match(
-    /^([+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)\s*([fpnuµμmkKMGT])?(?:[ΩΩohmFHVAsWz%°]+)?$/i
+    /^([+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)\s*([fpnuµμmkKMGT])?(?:[ΩΩohmFHVAsWz%°C]+)?$/i
   );
   if (!stdMatch) {
     const direct = Number(trimmed);

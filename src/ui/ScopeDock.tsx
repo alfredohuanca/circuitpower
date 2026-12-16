@@ -15,19 +15,47 @@ import { exportScopeSamplesToCSV, renderScopeCanvas } from '../render/scopeRende
 const EMPTY_SAMPLES: ScopeSample[] = [];
 
 function SingleScopeView({ scope }: { scope: ScopeConfig }) {
+  const wrapRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const [size, setSize] = useState({ w: 380, h: 118 });
   const samples = useAppStore((s) => s.scopeBuffers[scope.componentId] ?? EMPTY_SAMPLES);
   const setHovered = useAppStore((s) => s.setHoveredScopeComponentId);
   const removeScope = useAppStore((s) => s.removeScope);
   const updateScope = useAppStore((s) => s.updateScope);
 
   useEffect(() => {
+    const el = wrapRef.current;
+    if (!el) return;
+    const sync = (w: number, h: number) => {
+      const nw = Math.max(120, Math.round(w));
+      const nh = Math.max(60, Math.round(h));
+      setSize((prev) => (prev.w === nw && prev.h === nh ? prev : { w: nw, h: nh }));
+    };
+    sync(el.clientWidth, el.clientHeight);
+    const ro = new ResizeObserver((entries) => {
+      for (const entry of entries) {
+        sync(entry.contentRect.width, entry.contentRect.height);
+      }
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
+    const dpr = Math.max(1, window.devicePixelRatio || 1);
+    const backingW = Math.round(size.w * dpr);
+    const backingH = Math.round(size.h * dpr);
+    if (canvas.width !== backingW || canvas.height !== backingH) {
+      canvas.width = backingW;
+      canvas.height = backingH;
+    }
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
-    renderScopeCanvas(ctx, canvas.width, canvas.height, scope, samples);
-  }, [scope, samples]);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    renderScopeCanvas(ctx, size.w, size.h, scope, samples);
+  }, [scope, samples, size]);
 
   const handleExportCSV = () => {
     const csv = exportScopeSamplesToCSV(scope.title, samples);
@@ -89,7 +117,9 @@ function SingleScopeView({ scope }: { scope: ScopeConfig }) {
           </button>
         </div>
       </div>
-      <canvas ref={canvasRef} width={380} height={118} className="scope-canvas" />
+      <div className="scope-canvas-wrap" ref={wrapRef}>
+        <canvas ref={canvasRef} className="scope-canvas" />
+      </div>
     </div>
   );
 }

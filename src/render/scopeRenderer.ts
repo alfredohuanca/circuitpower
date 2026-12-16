@@ -9,6 +9,8 @@
 import { formatCurrent, formatFreq, formatVoltage } from '../core/si';
 import type { ScopeConfig, ScopeSample } from '../core/types';
 
+const MONO_FONT = "'Cascadia Mono', 'Consolas', ui-monospace, monospace";
+
 export interface ScopeMetrics {
   vPeak: number;
   vRms: number;
@@ -102,7 +104,7 @@ export function renderScopeCanvas(
   const metrics = computeScopeMetrics(samples);
   if (samples.length < 2) {
     ctx.fillStyle = '#64748b';
-    ctx.font = '11px monospace';
+    ctx.font = `500 11px ${MONO_FONT}`;
     ctx.fillText('Esperando muestras...', 10, height / 2 - 4);
     return metrics;
   }
@@ -153,18 +155,18 @@ export function renderScopeCanvas(
   }
 
   // Etiquetas de picos y frecuencia en esquina superior derecha
-  ctx.font = '10px monospace';
+  ctx.font = `600 10.5px ${MONO_FONT}`;
   ctx.textAlign = 'right';
   let yText = 13;
   if (scope.showVoltage) {
     ctx.fillStyle = '#00ff44';
     ctx.fillText(`Vp=${formatVoltage(metrics.vPeak)}  Vrms=${formatVoltage(metrics.vRms)}`, width - 6, yText);
-    yText += 12;
+    yText += 13;
   }
   if (scope.showCurrent) {
     ctx.fillStyle = '#ffee22';
     ctx.fillText(`Ip=${formatCurrent(metrics.iPeak)}  Irms=${formatCurrent(metrics.iRms)}`, width - 6, yText);
-    yText += 12;
+    yText += 13;
   }
   if (metrics.freqHz > 0.1) {
     ctx.fillStyle = '#94a3b8';

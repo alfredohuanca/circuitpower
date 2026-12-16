@@ -16,7 +16,7 @@ export type WorkerRequest =
   | { type: 'STEP' }
   | { type: 'RUN_TO'; targetTime: number }
   | { type: 'TRACK_SCOPES'; componentIds: string[] }
-  | { type: 'LIVE_STATE'; componentId: string; patch: Record<string, number | boolean> };
+  | { type: 'LIVE_STATE'; componentId: string; patch: Record<string, number | boolean | string> };
 
 export type WorkerResponse =
   | { type: 'FRAME'; frame: SimulationFrame }

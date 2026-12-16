@@ -2,7 +2,7 @@
  * Lienzo principal interactivo Canvas 2D (Editor de esquemas ISIS + animación Falstad en vivo).
  */
 
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef } from 'react';
 import { distanceToSegment, routeOrthogonalWire } from '../core/geometry';
 import type { ComponentInstance, Point } from '../core/types';
 import { useAppStore } from '../editor/store';
@@ -17,7 +17,7 @@ interface Props {
 
 export const SchematicCanvas: React.FC<Props> = ({ simCtrl, canvasRef }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
-  const [size, setSize] = useState({ w: 960, h: 560 });
+  const sizeRef = useRef({ w: 960, h: 560 });
 
   const project = useAppStore((s) => s.project);
   const sheet = useAppStore((s) => s.getActiveSheet());
@@ -31,6 +31,7 @@ export const SchematicCanvas: React.FC<Props> = ({ simCtrl, canvasRef }) => {
   const viewport = useAppStore((s) => s.viewport);
   const cursorGrid = useAppStore((s) => s.cursorGrid);
   const contextMenu = useAppStore((s) => s.contextMenu);
+  const presentationMode = useAppStore((s) => s.presentationMode);
 
   const setMode = useAppStore((s) => s.setMode);
   const setSelectedIds = useAppStore((s) => s.setSelectedIds);
@@ -65,16 +66,20 @@ export const SchematicCanvas: React.FC<Props> = ({ simCtrl, canvasRef }) => {
   const phaseRef = useRef(0);
   const wireSegmentPhasesRef = useRef<Map<string, number>>(new Map());
 
-  // ResizeObserver para ajustar el canvas exactamente al contenedor
+  // ResizeObserver sobre el viewport exclusivo del canvas (sin incluir la barra de estado)
   useEffect(() => {
     const el = containerRef.current;
     if (!el) return;
+    const syncSize = (w: number, h: number) => {
+      sizeRef.current = {
+        w: Math.max(200, Math.round(w)),
+        h: Math.max(200, Math.round(h)),
+      };
+    };
+    syncSize(el.clientWidth, el.clientHeight);
     const ro = new ResizeObserver((entries) => {
       for (const entry of entries) {
-        setSize({
-          w: Math.max(200, Math.floor(entry.contentRect.width)),
-          h: Math.max(200, Math.floor(entry.contentRect.height)),
-        });
+        syncSize(entry.contentRect.width, entry.contentRect.height);
       }
     });
     ro.observe(el);
@@ -112,14 +117,24 @@ export const SchematicCanvas: React.FC<Props> = ({ simCtrl, canvasRef }) => {
 
       const canvas = canvasRef.current;
       if (canvas) {
+        const dpr = Math.max(1, window.devicePixelRatio || 1);
+        const cssW = sizeRef.current.w;
+        const cssH = sizeRef.current.h;
+        const backingW = Math.round(cssW * dpr);
+        const backingH = Math.round(cssH * dpr);
+        if (canvas.width !== backingW || canvas.height !== backingH) {
+          canvas.width = backingW;
+          canvas.height = backingH;
+        }
         const ctx = canvas.getContext('2d');
         if (ctx) {
+          ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
           const selDef =
             state.mode === 'component' && state.selectedDeviceId
               ? getDefinitionById(state.selectedDeviceId)
               : undefined;
 
-          renderSchematicCanvas(ctx, canvas.width, canvas.height, {
+          renderSchematicCanvas(ctx, cssW, cssH, {
             project: state.project,
             sheet: activeSheet,
             frame: state.frame,
@@ -171,7 +186,21 @@ export const SchematicCanvas: React.FC<Props> = ({ simCtrl, canvasRef }) => {
       for (let i = sheet.components.length - 1; i >= 0; i--) {
         const c = sheet.components[i];
         const def = getDefinitionById(c.definitionId);
-        const radius = def && def.pins.length > 6 ? 3.5 : 1.7;
+        if (def?.symbolId === 'industrial_controller') {
+          if (Math.abs(pt.x - c.x) <= 4.3 && Math.abs(pt.y - c.y) <= 4.7) return c;
+          continue;
+        }
+        const radius =
+          def &&
+          (def.pins.length > 6 ||
+            def.symbolId === 'sensor_temp_4_20ma' ||
+            def.symbolId === 'sensor_volt' ||
+            def.symbolId === 'valve_prop' ||
+            def.symbolId === 'valve_onoff')
+            ? def.pins.length > 6
+              ? 3.5
+              : 2.5
+            : 1.7;
         if (Math.abs(pt.x - c.x) <= radius && Math.abs(pt.y - c.y) <= radius) {
           return c;
         }
@@ -266,6 +295,11 @@ export const SchematicCanvas: React.FC<Props> = ({ simCtrl, canvasRef }) => {
           st.setMode('text');
           break;
         case 'escape':
+          if (st.presentationMode) {
+            e.preventDefault();
+            st.setPresentationMode(false);
+            break;
+          }
           wireStartRef.current = null;
           wireDraftRef.current = [];
           shapeStartRef.current = null;
@@ -274,11 +308,15 @@ export const SchematicCanvas: React.FC<Props> = ({ simCtrl, canvasRef }) => {
           break;
         case 'delete':
         case 'backspace':
-          st.deleteSelected();
+          if (!st.presentationMode) st.deleteSelected();
           break;
         case 'f8':
           e.preventDefault();
           st.setViewport({ offsetX: 80, offsetY: 60, zoom: 1.15 });
+          break;
+        case 'f9':
+          e.preventDefault();
+          st.togglePresentationMode();
           break;
       }
     };
@@ -489,6 +527,7 @@ export const SchematicCanvas: React.FC<Props> = ({ simCtrl, canvasRef }) => {
   };
 
   const handleDoubleClick = (e: React.MouseEvent<HTMLCanvasElement>) => {
+    if (presentationMode) return;
     const pt = screenToGrid(e.clientX, e.clientY);
     const hitComp = hitTestComponent(pt);
     if (hitComp) {
@@ -498,6 +537,7 @@ export const SchematicCanvas: React.FC<Props> = ({ simCtrl, canvasRef }) => {
 
   const handleContextMenu = (e: React.MouseEvent<HTMLCanvasElement>) => {
     e.preventDefault();
+    if (presentationMode) return;
     if (mode === 'wire' && wireStartRef.current) {
       wireStartRef.current = null;
       wireDraftRef.current = [];
@@ -534,19 +574,19 @@ export const SchematicCanvas: React.FC<Props> = ({ simCtrl, canvasRef }) => {
   };
 
   return (
-    <div className="canvas-stage" ref={containerRef}>
-      <canvas
-        ref={canvasRef}
-        width={size.w}
-        height={size.h}
-        className={`schematic-canvas mode-${mode}`}
-        onMouseDown={handleMouseDown}
-        onMouseMove={handleMouseMove}
-        onMouseUp={handleMouseUp}
-        onDoubleClick={handleDoubleClick}
-        onContextMenu={handleContextMenu}
-        onWheel={handleWheel}
-      />
+    <div className="canvas-stage">
+      <div className="canvas-viewport" ref={containerRef}>
+        <canvas
+          ref={canvasRef}
+          className={`schematic-canvas mode-${mode}`}
+          onMouseDown={handleMouseDown}
+          onMouseMove={handleMouseMove}
+          onMouseUp={handleMouseUp}
+          onDoubleClick={handleDoubleClick}
+          onContextMenu={handleContextMenu}
+          onWheel={handleWheel}
+        />
+      </div>
 
       {/* Menú contextual (clic derecho sobre componente/cable) */}
       {contextMenu && (
@@ -563,7 +603,7 @@ export const SchematicCanvas: React.FC<Props> = ({ simCtrl, canvasRef }) => {
                   setContextMenu(null);
                 }}
               >
-                📈 Ver en Scope (Falstad)
+                📈 Ver en Scope
               </button>
               <button
                 onClick={() => {
@@ -614,18 +654,20 @@ export const SchematicCanvas: React.FC<Props> = ({ simCtrl, canvasRef }) => {
       )}
 
       {/* Barra de estado estilo ISIS con coordenadas en rejilla / mm / pulgadas */}
-      <div className="status-bar">
-        <span>
-          X: {(cursorGrid.x * 2.54).toFixed(2)} mm ({(cursorGrid.x * 0.1).toFixed(1)} in) | Y:{' '}
-          {(cursorGrid.y * 2.54).toFixed(2)} mm ({(cursorGrid.y * 0.1).toFixed(1)} in)
-        </span>
-        <span>Modo: {mode.toUpperCase()}</span>
-        <span>Zoom: {Math.round(viewport.zoom * 100)}%</span>
-        <span>Norma: {project.settings.standard === 'IEC' ? 'IEC 60617' : 'ANSI/IEEE 315'}</span>
-        <span>
-          Componentes: {sheet.components.length} | Cables: {sheet.wires.length}
-        </span>
-      </div>
+      {!presentationMode && (
+        <div className="status-bar">
+          <span>
+            X: {(cursorGrid.x * 2.54).toFixed(2)} mm ({(cursorGrid.x * 0.1).toFixed(1)} in) | Y:{' '}
+            {(cursorGrid.y * 2.54).toFixed(2)} mm ({(cursorGrid.y * 0.1).toFixed(1)} in)
+          </span>
+          <span>Modo: {mode.toUpperCase()}</span>
+          <span>Zoom: {Math.round(viewport.zoom * 100)}%</span>
+          <span>Norma: {project.settings.standard === 'IEC' ? 'IEC 60617' : 'ANSI/IEEE 315'}</span>
+          <span>
+            Componentes: {sheet.components.length} | Cables: {sheet.wires.length}
+          </span>
+        </div>
+      )}
     </div>
   );
 };

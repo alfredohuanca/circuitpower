@@ -52,6 +52,18 @@ const SHEET_DIMENSIONS: Record<'A4' | 'A3' | 'A2', { w: number; h: number }> = {
   A2: { w: 88, h: 60 },
 };
 
+const UI_FONT = "'Segoe UI', system-ui, -apple-system, sans-serif";
+const MONO_FONT = "'Cascadia Mono', 'Consolas', ui-monospace, monospace";
+
+const VERTICAL_CIRCLE_SYMBOLS = new Set([
+  'vsource_dc',
+  'vsource_ac',
+  'vsource_pwm',
+  'isource_dc',
+  'battery',
+  'motor_dc',
+]);
+
 export function renderSchematicCanvas(
   ctx: CanvasRenderingContext2D,
   width: number,
@@ -101,9 +113,9 @@ export function renderSchematicCanvas(
       ctx.fillRect(tbX, tbY, tbW, tbH);
       ctx.strokeRect(tbX, tbY, tbW, tbH);
       ctx.fillStyle = isDark ? '#9db4cc' : '#2c3e50';
-      ctx.font = 'bold 12px monospace';
+      ctx.font = `700 12px ${UI_FONT}`;
       ctx.fillText(project.metadata.title, tbX + 8, tbY + 18);
-      ctx.font = '10px monospace';
+      ctx.font = `500 10px ${UI_FONT}`;
       ctx.fillText(
         `Autor: ${project.metadata.author} | Rev: ${project.metadata.revision}`,
         tbX + 8,
@@ -278,16 +290,49 @@ export function renderSchematicCanvas(
 
     // Etiquetas de referencia y valor (no rotadas para lectura cómoda)
     if (!opts.isOverview && def.modelType !== 'ground') {
-      ctx.font = 'bold 11px monospace';
-      ctx.fillStyle = isSel ? '#00d4ff' : isDark ? '#cbd5e1' : '#0f172a';
+      const labelHalo = isDark ? 'rgba(11, 14, 18, 0.88)' : 'rgba(247, 248, 250, 0.9)';
+      const drawCrispLabel = (text: string, x: number, y: number) => {
+        ctx.lineWidth = 3;
+        ctx.lineJoin = 'round';
+        ctx.strokeStyle = labelHalo;
+        ctx.strokeText(text, x, y);
+        ctx.fillText(text, x, y);
+      };
+
+      ctx.font = `700 11px ${UI_FONT}`;
+      ctx.fillStyle = isSel ? '#00d4ff' : isDark ? '#e2e8f0' : '#0f172a';
       ctx.textAlign = 'center';
-      const labelY = comp.rotation === 90 || comp.rotation === 270 ? -2.3 * u : -1.2 * u;
+      ctx.textBaseline = 'alphabetic';
+      const isUpright = comp.rotation === 0 || comp.rotation === 180;
+      const isVertCircle = isUpright && VERTICAL_CIRCLE_SYMBOLS.has(def.symbolId);
+      let labelX = 0;
+      let labelY = comp.rotation === 90 || comp.rotation === 270 ? -2.3 * u : -1.2 * u;
+      let valOffsetY = 12;
+      if (def.symbolId === 'igbt_half_bridge') {
+        labelY = -1.55 * u;
+      } else if (def.symbolId === 'igbt_3phase') {
+        labelY = -2.1 * u;
+      } else if (def.symbolId === 'sensor_temp_4_20ma') {
+        labelY = -1.9 * u;
+      } else if (def.symbolId === 'sensor_volt') {
+        labelX = -1.75 * u;
+        labelY = -1.5 * u;
+      } else if (def.symbolId === 'valve_prop' || def.symbolId === 'valve_onoff') {
+        labelX = -1.75 * u;
+        labelY = -1.2 * u;
+      } else if (def.symbolId === 'industrial_controller') {
+        labelX = -2.4 * u;
+        labelY = -4.9 * u;
+      } else if (isVertCircle) {
+        labelY = -1.52 * u;
+        valOffsetY = 10.5;
+      }
       const valSummary = getComponentValueLabel(comp, def);
-      ctx.fillText(comp.refDes, 0, labelY);
+      drawCrispLabel(comp.refDes, labelX, labelY);
       if (valSummary) {
-        ctx.font = '10px monospace';
+        ctx.font = `500 10px ${UI_FONT}`;
         ctx.fillStyle = isDark ? '#94a3b8' : '#475569';
-        ctx.fillText(valSummary, 0, labelY + 12);
+        drawCrispLabel(valSummary, labelX, labelY + valOffsetY);
       }
 
       // Valores flotantes V / I / P (activables desde menú Ver)
@@ -295,9 +340,9 @@ export function renderSchematicCanvas(
         const iVal = frame.componentCurrents[comp.id] ?? 0;
         const pVal = frame.componentPowers[comp.id] ?? 0;
         const vVal = pVs && pVs.length >= 2 ? pVs[0] - pVs[1] : pVs?.[0] ?? 0;
-        ctx.font = '9px monospace';
+        ctx.font = `600 9.5px ${MONO_FONT}`;
         ctx.fillStyle = '#38bdf8';
-        ctx.fillText(
+        drawCrispLabel(
           `${formatVoltage(vVal)} | ${formatCurrent(iVal)} | ${formatPower(pVal)}`,
           0,
           1.7 * u
@@ -334,7 +379,7 @@ export function renderSchematicCanvas(
       ctx.beginPath();
       ctx.arc(0, 0, 3, 0, Math.PI * 2);
       ctx.fill();
-      ctx.font = 'bold 11px monospace';
+      ctx.font = `700 11px ${UI_FONT}`;
       ctx.fillText(lbl.name, 6, -4);
       ctx.restore();
     }
@@ -342,7 +387,7 @@ export function renderSchematicCanvas(
     // Textos libres
     for (const tx of sheet.texts) {
       ctx.fillStyle = isDark ? '#e2e8f0' : '#1e293b';
-      ctx.font = `${tx.fontSize ?? 13}px sans-serif`;
+      ctx.font = `${tx.fontSize ?? 13}px ${UI_FONT}`;
       ctx.fillText(tx.text, tx.x * u, tx.y * u);
     }
   }

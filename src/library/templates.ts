@@ -165,6 +165,37 @@ export const PINS_7SEG: PinDef[] = [
 export const PINS_1_PIN: PinDef[] = [{ id: '1', name: '1', x: 0, y: 0, type: 'passive' }];
 export const PINS_LOGIC_IN: PinDef[] = [{ id: '1', name: 'OUT', x: 1, y: 0, type: 'output' }];
 export const PINS_LOGIC_PROBE: PinDef[] = [{ id: '1', name: 'IN', x: -1, y: 0, type: 'input' }];
+/** Transmisor industrial de 2 hilos (M12, esquema IEC tipo -3B10): Pin 1 = L+ (+24VDC), Pin 2 = OUT (4–20 mA) */
+export const PINS_SENSOR_2W: PinDef[] = [
+  { id: '1', name: '1 (L+)', x: 1, y: 2, type: 'power' },
+  { id: '2', name: '2 (OUT)', x: -1, y: 2, type: 'output' },
+];
+
+/** Transmisor analógico de 3 hilos (0,2–4,8 V): V+, OUT, GND */
+export const PINS_SENSOR_3W: PinDef[] = [
+  { id: '1', name: 'V+', x: 0, y: -2, type: 'power' },
+  { id: '2', name: 'OUT', x: 2, y: 0, type: 'output' },
+  { id: '3', name: 'GND', x: 0, y: 2, type: 'ground' },
+];
+
+/** Válvula solenoide hidráulica (2 terminales verticales) */
+export const PINS_VALVE_2V: PinDef[] = [
+  { id: '1', name: '+', x: 0, y: -2, type: 'passive' },
+  { id: '2', name: '-', x: 0, y: 2, type: 'passive' },
+];
+
+/** Controlador industrial/móvil multipropósito (9 canales representativos IEC) */
+export const PINS_INDUSTRIAL_CTRL: PinDef[] = [
+  { id: '1', name: 'V+', x: 0, y: -5, type: 'power' },
+  { id: '2', name: 'GND', x: 0, y: 5, type: 'ground' },
+  { id: '3', name: 'AI_mA', x: -5, y: -3, type: 'input' },
+  { id: '4', name: 'AI_V', x: -5, y: -1, type: 'input' },
+  { id: '5', name: 'IN_PWM', x: -5, y: 1, type: 'input' },
+  { id: '6', name: 'IN_FRQ', x: -5, y: 3, type: 'input' },
+  { id: '7', name: 'VREF', x: 5, y: -3, type: 'power' },
+  { id: '8', name: 'DO_ON', x: 5, y: 0, type: 'output' },
+  { id: '9', name: 'PWM_P', x: 5, y: 3, type: 'output' },
+];
 
 export const PARAMS_RESISTOR = (defR = 1000): ParamDef[] => [
   { key: 'resistance', label: 'Resistencia', type: 'number', defaultValue: defR, unit: 'Ω', min: 1e-4 },
@@ -245,4 +276,104 @@ export const PARAMS_IGBT = (vth = 5.0, vcesat = 1.7, ron = 0.04): ParamDef[] => 
 export const PARAMS_DIGITAL = (vHigh = 5): ParamDef[] => [
   { key: 'vHigh', label: 'Nivel lógico ALTO', type: 'number', defaultValue: vHigh, unit: 'V', advanced: true },
   { key: 'tpd', label: 'Retardo propagación', type: 'number', defaultValue: 10e-9, unit: 's', advanced: true },
+];
+
+export const PARAMS_SENSOR_TEMP_4_20MA = (
+  defTemp = 20,
+  minVal = -50,
+  maxVal = 150
+): ParamDef[] => [
+  { key: 'value', label: 'Temperatura medida', type: 'number', defaultValue: defTemp, unit: '°C', min: minVal, max: maxVal, step: 1 },
+  { key: 'minVal', label: 'Rango mínimo', type: 'number', defaultValue: minVal, unit: '°C' },
+  { key: 'maxVal', label: 'Rango máximo', type: 'number', defaultValue: maxVal, unit: '°C' },
+  { key: 'iMin', label: 'Corriente mínima', type: 'number', defaultValue: 0.004, unit: 'A', advanced: true },
+  { key: 'iMax', label: 'Corriente máxima', type: 'number', defaultValue: 0.02, unit: 'A', advanced: true },
+  { key: 'vDrop', label: 'Tensión mínima lazo', type: 'number', defaultValue: 8.0, unit: 'V', advanced: true },
+];
+
+export const PARAMS_SENSOR_VOLT = (
+  defVal = 125,
+  minVal = 0,
+  maxVal = 250,
+  vMinOut = 0.2,
+  vMaxOut = 4.8
+): ParamDef[] => [
+  { key: 'value', label: 'Presión medida', type: 'number', defaultValue: defVal, unit: 'bar', min: minVal, max: maxVal, step: 1 },
+  { key: 'minVal', label: 'Rango mínimo', type: 'number', defaultValue: minVal, unit: 'bar' },
+  { key: 'maxVal', label: 'Rango máximo', type: 'number', defaultValue: maxVal, unit: 'bar' },
+  { key: 'vMinOut', label: 'Voltaje mínimo', type: 'number', defaultValue: vMinOut, unit: 'V' },
+  { key: 'vMaxOut', label: 'Voltaje máximo', type: 'number', defaultValue: vMaxOut, unit: 'V' },
+  { key: 'rOut', label: 'Impedancia salida', type: 'number', defaultValue: 100, unit: 'Ω', advanced: true },
+];
+
+export const PARAMS_VALVE_PROP = (
+  r = 14,
+  l = 0.035,
+  iMin = 0.2,
+  iMax = 0.8
+): ParamDef[] => [
+  { key: 'resistance', label: 'Resistencia bobina', type: 'number', defaultValue: r, unit: 'Ω', min: 1 },
+  { key: 'inductance', label: 'Inductancia bobina', type: 'number', defaultValue: l, unit: 'H', min: 1e-4 },
+  { key: 'iMin', label: 'Corriente umbral (0 %)', type: 'number', defaultValue: iMin, unit: 'A', min: 0.02 },
+  { key: 'iMax', label: 'Corriente máxima (100 %)', type: 'number', defaultValue: iMax, unit: 'A', min: 0.1 },
+];
+
+export const PARAMS_VALVE_ONOFF = (
+  r = 24,
+  l = 0.04,
+  vPickup = 14,
+  vDrop = 6
+): ParamDef[] => [
+  { key: 'resistance', label: 'Resistencia bobina', type: 'number', defaultValue: r, unit: 'Ω', min: 1 },
+  { key: 'inductance', label: 'Inductancia bobina', type: 'number', defaultValue: l, unit: 'H', min: 1e-4 },
+  { key: 'vPickup', label: 'Tensión activación', type: 'number', defaultValue: vPickup, unit: 'V', min: 1 },
+  { key: 'vDrop', label: 'Tensión desactivación', type: 'number', defaultValue: vDrop, unit: 'V', min: 0.5 },
+];
+
+export interface IndustrialCtrlDefaults {
+  controlSource?: 'ai_ma' | 'ai_v' | 'in_pwm' | 'in_freq' | 'manual';
+  vRef?: number;
+  pwmFreq?: number;
+  iMinProp?: number;
+  iMaxProp?: number;
+  ditherFreq?: number;
+  ditherAmp?: number;
+  vInMin?: number;
+  vInMax?: number;
+  pwmMin?: number;
+  pwmMax?: number;
+  freqMax?: number;
+  vMinSupply?: number;
+}
+
+export const PARAMS_INDUSTRIAL_CTRL = (opts: IndustrialCtrlDefaults = {}): ParamDef[] => [
+  {
+    key: 'controlSource',
+    label: 'Fuente de mando',
+    type: 'select',
+    defaultValue: opts.controlSource ?? 'ai_ma',
+    options: [
+      { value: 'ai_ma', label: 'Entrada 4–20 mA (AI_mA)' },
+      { value: 'ai_v', label: 'Voltaje 0,2–4,8 V (AI_V)' },
+      { value: 'in_pwm', label: 'Entrada PWM (IN_PWM)' },
+      { value: 'in_freq', label: 'Entrada Frecuencia (IN_FRQ)' },
+      { value: 'manual', label: 'Consigna manual' },
+    ],
+  },
+  { key: 'manualCmd', label: 'Consigna manual (0–1)', type: 'number', defaultValue: 0.5, min: 0, max: 1, step: 0.05 },
+  { key: 'vRef', label: 'Salida VREF sensores', type: 'number', defaultValue: opts.vRef ?? 5.0, unit: 'V', min: 3, max: 12 },
+  { key: 'pwmFreq', label: 'Frecuencia PWM salida', type: 'number', defaultValue: opts.pwmFreq ?? 150, unit: 'Hz', min: 50, max: 500 },
+  { key: 'iMinProp', label: 'Corriente mín. PWM_P', type: 'number', defaultValue: opts.iMinProp ?? 0.2, unit: 'A', min: 0.05 },
+  { key: 'iMaxProp', label: 'Corriente máx. PWM_P', type: 'number', defaultValue: opts.iMaxProp ?? 1.2, unit: 'A', min: 0.2 },
+  { key: 'onThreshold', label: 'Umbral ON salida DO', type: 'number', defaultValue: 0.5, min: 0.05, max: 0.95, step: 0.05 },
+  { key: 'offThreshold', label: 'Umbral OFF salida DO', type: 'number', defaultValue: 0.4, min: 0.01, max: 0.9, step: 0.05 },
+  { key: 'freqMax', label: 'Frecuencia máx. (100 %)', type: 'number', defaultValue: opts.freqMax ?? 1000, unit: 'Hz', min: 10 },
+  { key: 'ditherFreq', label: 'Frecuencia dither', type: 'number', defaultValue: opts.ditherFreq ?? 100, unit: 'Hz', advanced: true },
+  { key: 'ditherAmp', label: 'Amplitud dither', type: 'number', defaultValue: opts.ditherAmp ?? 0.035, unit: 'A', advanced: true },
+  { key: 'vInMin', label: 'Voltaje mín. AI_V', type: 'number', defaultValue: opts.vInMin ?? 0.2, unit: 'V', advanced: true },
+  { key: 'vInMax', label: 'Voltaje máx. AI_V', type: 'number', defaultValue: opts.vInMax ?? 4.8, unit: 'V', advanced: true },
+  { key: 'pwmMin', label: 'Duty mín. IN_PWM', type: 'number', defaultValue: opts.pwmMin ?? 0.05, advanced: true },
+  { key: 'pwmMax', label: 'Duty máx. IN_PWM', type: 'number', defaultValue: opts.pwmMax ?? 0.95, advanced: true },
+  { key: 'vMinSupply', label: 'Tensión mín. alimentación', type: 'number', defaultValue: opts.vMinSupply ?? 9.0, unit: 'V', advanced: true },
+  { key: 'rShunt', label: 'Shunt interno 4–20 mA', type: 'number', defaultValue: 250, unit: 'Ω', advanced: true },
 ];

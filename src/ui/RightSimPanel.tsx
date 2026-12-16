@@ -12,6 +12,7 @@ import React, { useState } from 'react';
 import {
   AlertTriangle,
   FastForward,
+  PanelRightClose,
   Pause,
   Play,
   RotateCcw,
@@ -46,6 +47,7 @@ export const RightSimPanel: React.FC<Props> = ({ simCtrl }) => {
   const setSelectedIds = useAppStore((s) => s.setSelectedIds);
   const setViewport = useAppStore((s) => s.setViewport);
   const viewport = useAppStore((s) => s.viewport);
+  const toggleRightPanel = useAppStore((s) => s.toggleRightPanel);
 
   const [runToInput, setRunToInput] = useState('10m');
 
@@ -54,9 +56,18 @@ export const RightSimPanel: React.FC<Props> = ({ simCtrl }) => {
     ? Object.values(frame.componentPowers).reduce((acc, p) => (p > 0 ? acc + p : acc), 0)
     : 0;
 
-  // Potenciómetros presentes en la hoja para control deslizante en vivo
+  // Potenciómetros, sensores y controladores industriales presentes en la hoja para control en vivo
   const pots = sheet.components.filter(
     (c) => getDefinitionById(c.definitionId)?.modelType === 'potentiometer'
+  );
+  const loopSensors = sheet.components.filter(
+    (c) => getDefinitionById(c.definitionId)?.modelType === 'sensor_4_20ma'
+  );
+  const voltSensors = sheet.components.filter(
+    (c) => getDefinitionById(c.definitionId)?.modelType === 'sensor_volt'
+  );
+  const industrialCtrls = sheet.components.filter(
+    (c) => getDefinitionById(c.definitionId)?.modelType === 'industrial_controller'
   );
 
   const handleRunTo = () => {
@@ -78,7 +89,17 @@ export const RightSimPanel: React.FC<Props> = ({ simCtrl }) => {
 
   return (
     <aside className="right-panel">
-      <div className="dock-title">Simulación (Falstad)</div>
+      <div className="dock-title dock-title-row">
+        <span>Simulación</span>
+        <button
+          className="dock-collapse-btn"
+          onClick={toggleRightPanel}
+          title="Ocultar panel derecho"
+          aria-label="Ocultar panel derecho"
+        >
+          <PanelRightClose size={14} />
+        </button>
+      </div>
 
       <div className="sim-controls-body">
         {/* Botones principales */}
@@ -215,8 +236,11 @@ export const RightSimPanel: React.FC<Props> = ({ simCtrl }) => {
           </div>
         </div>
 
-        {/* Controles en vivo para Potenciómetros */}
-        {pots.length > 0 && (
+        {/* Controles en vivo para Potenciómetros, Sensores y Controladores Industriales */}
+        {(pots.length > 0 ||
+          loopSensors.length > 0 ||
+          voltSensors.length > 0 ||
+          industrialCtrls.length > 0) && (
           <div className="live-controls-box">
             <div className="sub-title">Ajustes en Vivo</div>
             {pots.map((pot) => {
@@ -237,6 +261,187 @@ export const RightSimPanel: React.FC<Props> = ({ simCtrl }) => {
                       simCtrl.sendLiveState(pot.id, { position: Number(e.target.value) })
                     }
                   />
+                </div>
+              );
+            })}
+            {loopSensors.map((sensor) => {
+              const def = getDefinitionById(sensor.definitionId);
+              const minVal = Number(sensor.params.minVal ?? -50);
+              const maxVal = Number(sensor.params.maxVal ?? 150);
+              const val = Number(sensor.liveState?.value ?? sensor.params.value ?? 20);
+              const qtyLabel = String(def?.fixedParams?.quantityLabel ?? 'Variable');
+              const unit = String(def?.fixedParams?.unit ?? '°C');
+              const curMa = (frame?.componentCurrents[sensor.id] ?? 0) * 1000;
+              const saturated = Boolean(frame?.visualStates[sensor.id]?.saturated ?? false);
+              const presets = [minVal, 0, 20, 100, maxVal].filter(
+                (v, idx, arr) => v >= minVal && v <= maxVal && arr.indexOf(v) === idx
+              );
+              return (
+                <div className="slider-group sensor-live-card" key={sensor.id}>
+                  <div className="slider-label">
+                    <span>
+                      {sensor.refDes} ({qtyLabel})
+                    </span>
+                    <strong>
+                      {val} {unit}
+                    </strong>
+                  </div>
+                  <input
+                    type="range"
+                    min={minVal}
+                    max={maxVal}
+                    step={1}
+                    value={val}
+                    onChange={(e) =>
+                      simCtrl.sendLiveState(sensor.id, { value: Number(e.target.value) })
+                    }
+                  />
+                  <div className="sensor-live-meta">
+                    <span className={saturated ? 'sensor-ma warn' : 'sensor-ma'}>
+                      Salida: {curMa.toFixed(2)} mA{saturated ? ' (baja tensión)' : ''}
+                    </span>
+                  </div>
+                  <div className="sensor-presets">
+                    {presets.map((pv) => (
+                      <button
+                        key={pv}
+                        type="button"
+                        className={`preset-chip ${Math.abs(val - pv) < 0.5 ? 'active' : ''}`}
+                        onClick={() => simCtrl.sendLiveState(sensor.id, { value: pv })}
+                      >
+                        {pv}
+                        {unit}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              );
+            })}
+            {voltSensors.map((sensor) => {
+              const def = getDefinitionById(sensor.definitionId);
+              const minVal = Number(sensor.params.minVal ?? 0);
+              const maxVal = Number(sensor.params.maxVal ?? 250);
+              const val = Number(sensor.liveState?.value ?? sensor.params.value ?? 125);
+              const qtyLabel = String(def?.fixedParams?.quantityLabel ?? 'Presión');
+              const unit = String(def?.fixedParams?.unit ?? 'bar');
+              const vOut = Number(frame?.visualStates[sensor.id]?.vOut ?? 0);
+              const powered = Boolean(frame?.visualStates[sensor.id]?.powered ?? false);
+              const presets = [minVal, 50, 125, 200, maxVal].filter(
+                (v, idx, arr) => v >= minVal && v <= maxVal && arr.indexOf(v) === idx
+              );
+              return (
+                <div className="slider-group sensor-live-card" key={sensor.id}>
+                  <div className="slider-label">
+                    <span>
+                      {sensor.refDes} ({qtyLabel})
+                    </span>
+                    <strong>
+                      {val} {unit}
+                    </strong>
+                  </div>
+                  <input
+                    type="range"
+                    min={minVal}
+                    max={maxVal}
+                    step={1}
+                    value={val}
+                    onChange={(e) =>
+                      simCtrl.sendLiveState(sensor.id, { value: Number(e.target.value) })
+                    }
+                  />
+                  <div className="sensor-live-meta">
+                    <span className={powered ? 'sensor-ma' : 'sensor-ma warn'}>
+                      Salida: {powered ? `${vOut.toFixed(2)} V` : 'Sin alimentación V+'}
+                    </span>
+                  </div>
+                  <div className="sensor-presets">
+                    {presets.map((pv) => (
+                      <button
+                        key={pv}
+                        type="button"
+                        className={`preset-chip ${Math.abs(val - pv) < 0.5 ? 'active' : ''}`}
+                        onClick={() => simCtrl.sendLiveState(sensor.id, { value: pv })}
+                      >
+                        {pv}
+                        {unit}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              );
+            })}
+            {industrialCtrls.map((ctrl) => {
+              const def = getDefinitionById(ctrl.definitionId);
+              const vs = frame?.visualStates[ctrl.id];
+              const src = String(
+                ctrl.liveState?.controlSource ?? ctrl.params.controlSource ?? 'ai_ma'
+              );
+              const manualCmd = Number(ctrl.liveState?.manualCmd ?? ctrl.params.manualCmd ?? 0.5);
+              const powered = Boolean(vs?.powered ?? false);
+              const fault = String(vs?.fault ?? '');
+              const aiMa = Number(vs?.aiMa ?? 0);
+              const aiV = Number(vs?.aiV ?? 0);
+              const inPwmDuty = Number(vs?.inPwmDuty ?? 0);
+              const inFreqHz = Number(vs?.inFreqHz ?? 0);
+              const doActive = Boolean(vs?.doActive ?? false);
+              const propMeasMa = Number(vs?.propMeasMa ?? 0);
+              const propDuty = Number(vs?.propDuty ?? 0);
+
+              return (
+                <div className="slider-group sensor-live-card" key={ctrl.id}>
+                  <div className="slider-label">
+                    <span>
+                      {ctrl.refDes} ({def?.name})
+                    </span>
+                    <strong className={powered && !fault ? 'sensor-ma' : 'sensor-ma warn'}>
+                      {fault || (powered ? 'OK' : 'SIN ALIM.')}
+                    </strong>
+                  </div>
+                  <div className="param-select-group">
+                    <label>Fuente de mando:</label>
+                    <select
+                      value={src}
+                      onChange={(e) =>
+                        simCtrl.sendLiveState(ctrl.id, { controlSource: e.target.value })
+                      }
+                    >
+                      <option value="ai_ma">4–20 mA (AI_mA)</option>
+                      <option value="ai_v">0,2–4,8 V (AI_V)</option>
+                      <option value="in_pwm">Entrada PWM (IN_PWM)</option>
+                      <option value="in_freq">Frecuencia Hz (IN_FRQ)</option>
+                      <option value="manual">Consigna manual</option>
+                    </select>
+                  </div>
+                  {src === 'manual' && (
+                    <>
+                      <div className="slider-label">
+                        <span>Consigna manual</span>
+                        <span>{Math.round(manualCmd * 100)}%</span>
+                      </div>
+                      <input
+                        type="range"
+                        min={0}
+                        max={1}
+                        step={0.01}
+                        value={manualCmd}
+                        onChange={(e) =>
+                          simCtrl.sendLiveState(ctrl.id, { manualCmd: Number(e.target.value) })
+                        }
+                      />
+                    </>
+                  )}
+                  <div className="ctrl-telemetry-grid">
+                    <span>4-20mA: {aiMa.toFixed(2)} mA</span>
+                    <span>AI_V: {aiV.toFixed(2)} V</span>
+                    <span>PWM In: {Math.round(inPwmDuty * 100)}%</span>
+                    <span>Frec: {Math.round(inFreqHz)} Hz</span>
+                    <span className={doActive ? 'sensor-ma' : ''}>
+                      DO_ON: {doActive ? 'ON' : 'OFF'}
+                    </span>
+                    <span className="ctrl-pwm-val">
+                      PWM_P: {Math.round(propMeasMa)} mA ({Math.round(propDuty * 100)}%)
+                    </span>
+                  </div>
                 </div>
               );
             })}

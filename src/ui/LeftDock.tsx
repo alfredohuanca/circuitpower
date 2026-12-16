@@ -7,7 +7,14 @@
  */
 
 import React, { useEffect, useRef } from 'react';
-import { FlipHorizontal2, FlipVertical2, RotateCcw, RotateCw, Trash2 } from 'lucide-react';
+import {
+  FlipHorizontal2,
+  FlipVertical2,
+  PanelLeftClose,
+  RotateCcw,
+  RotateCw,
+  Trash2,
+} from 'lucide-react';
 import { useAppStore } from '../editor/store';
 import { getDefinitionById } from '../library/registry';
 import { renderSchematicCanvas } from '../render/canvasRenderer';
@@ -30,6 +37,7 @@ export const LeftDock: React.FC = () => {
   const setViewport = useAppStore((s) => s.setViewport);
   const frame = useAppStore((s) => s.frame);
   const colorMode = useAppStore((s) => s.colorMode);
+  const toggleLeftPanel = useAppStore((s) => s.toggleLeftPanel);
 
   const overviewRef = useRef<HTMLCanvasElement | null>(null);
   const draggingOverview = useRef(false);
@@ -40,10 +48,18 @@ export const LeftDock: React.FC = () => {
   useEffect(() => {
     const canvas = overviewRef.current;
     if (!canvas) return;
+    const dpr = Math.max(1, window.devicePixelRatio || 1);
+    const w = 216;
+    const h = 136;
+    const backingW = Math.round(w * dpr);
+    const backingH = Math.round(h * dpr);
+    if (canvas.width !== backingW || canvas.height !== backingH) {
+      canvas.width = backingW;
+      canvas.height = backingH;
+    }
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
-    const w = canvas.width;
-    const h = canvas.height;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
     if (showDevicePreview && selectedDef) {
       ctx.fillStyle = project.settings.theme === 'dark' ? '#0b0e12' : '#f8fafc';
@@ -52,7 +68,12 @@ export const LeftDock: React.FC = () => {
       ctx.translate(w / 2, h / 2);
       ctx.rotate((placementRotation * Math.PI) / 180);
       ctx.scale(placementMirrorX ? -1 : 1, placementMirrorY ? -1 : 1);
-      const scale = selectedDef.pins.length > 6 ? 13 : 20;
+      const scale =
+        selectedDef.symbolId === 'industrial_controller'
+          ? 10
+          : selectedDef.pins.length > 6
+            ? 13
+            : 20;
       drawComponentSymbol(ctx, selectedDef, {
         standard: project.settings.standard,
         strokeColor: '#38bdf8',
@@ -122,13 +143,20 @@ export const LeftDock: React.FC = () => {
     <aside className="left-dock">
       {/* Ventana Overview */}
       <div className="dock-section">
-        <div className="dock-title">
-          {showDevicePreview ? 'Vista Previa (Orientación)' : 'Vista General (Overview)'}
+        <div className="dock-title dock-title-row">
+          <span>{showDevicePreview ? 'Vista Previa' : 'Vista General'}</span>
+          <button
+            className="dock-collapse-btn"
+            onClick={toggleLeftPanel}
+            title="Ocultar panel izquierdo"
+            aria-label="Ocultar panel izquierdo"
+          >
+            <PanelLeftClose size={14} />
+          </button>
         </div>
         <canvas
           ref={overviewRef}
-          width={216}
-          height={136}
+          style={{ width: 216, height: 136 }}
           className="overview-canvas"
           onMouseDown={(e) => {
             draggingOverview.current = true;

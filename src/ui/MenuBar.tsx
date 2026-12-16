@@ -14,6 +14,9 @@ import {
   Grid3x3,
   Maximize2,
   Moon,
+  PanelLeft,
+  PanelRight,
+  Presentation,
   Redo2,
   RotateCcw,
   RotateCw,
@@ -62,6 +65,11 @@ export const MenuBar: React.FC<Props> = ({ simCtrl, onExportPng, onZoomFit }) =>
   const viewport = useAppStore((s) => s.viewport);
   const setViewport = useAppStore((s) => s.setViewport);
   const refreshERC = useAppStore((s) => s.refreshERC);
+  const showLeftPanel = useAppStore((s) => s.showLeftPanel);
+  const showRightPanel = useAppStore((s) => s.showRightPanel);
+  const toggleLeftPanel = useAppStore((s) => s.toggleLeftPanel);
+  const toggleRightPanel = useAppStore((s) => s.toggleRightPanel);
+  const togglePresentationMode = useAppStore((s) => s.togglePresentationMode);
 
   const [openMenu, setOpenMenu] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -192,8 +200,18 @@ export const MenuBar: React.FC<Props> = ({ simCtrl, onExportPng, onZoomFit }) =>
                 {project.settings.showFloatingValues ? '✓ ' : ''}Valores flotantes (V / I / P)
               </button>
               <hr />
+              <button onClick={closeAnd(toggleLeftPanel)}>
+                {showLeftPanel ? '✓ ' : ''}Panel izquierdo
+              </button>
+              <button onClick={closeAnd(toggleRightPanel)}>
+                {showRightPanel ? '✓ ' : ''}Panel derecho
+              </button>
+              <button onClick={closeAnd(togglePresentationMode)}>
+                Modo presentación (F9)
+              </button>
+              <hr />
               <button onClick={closeAnd(() => updateSettings({ theme: 'dark' }))}>
-                {project.settings.theme === 'dark' ? '✓ ' : ''}Tema oscuro (Falstad)
+                {project.settings.theme === 'dark' ? '✓ ' : ''}Tema oscuro
               </button>
               <button onClick={closeAnd(() => updateSettings({ theme: 'light' }))}>
                 {project.settings.theme === 'light' ? '✓ ' : ''}Tema claro
@@ -310,7 +328,8 @@ export const MenuBar: React.FC<Props> = ({ simCtrl, onExportPng, onZoomFit }) =>
                 <div><code>X / Y</code> — Espejar H / V</div>
                 <div><code>Doble clic</code> — Editar propiedades</div>
                 <div><code>Clic derecho</code> — Ver en Scope / Menú</div>
-                <div><code>F8</code> — Zoom a todo | <code>Esc</code> — Selección</div>
+                <div><code>F8</code> — Zoom a todo | <code>F9</code> — Modo presentación</div>
+                <div><code>Esc</code> — Selección / Salir de presentación</div>
               </div>
             </div>
           )}
@@ -398,6 +417,29 @@ export const MenuBar: React.FC<Props> = ({ simCtrl, onExportPng, onZoomFit }) =>
         </button>
         <button className="tb-btn" onClick={onExportPng} title="Exportar esquema PNG">
           <Download size={15} />
+        </button>
+        <span className="tb-sep" />
+        <button
+          className={`tb-btn ${showLeftPanel ? 'active' : ''}`}
+          onClick={toggleLeftPanel}
+          title={showLeftPanel ? 'Ocultar panel izquierdo' : 'Mostrar panel izquierdo'}
+        >
+          <PanelLeft size={15} />
+        </button>
+        <button
+          className={`tb-btn ${showRightPanel ? 'active' : ''}`}
+          onClick={toggleRightPanel}
+          title={showRightPanel ? 'Ocultar panel derecho' : 'Mostrar panel derecho'}
+        >
+          <PanelRight size={15} />
+        </button>
+        <button
+          className="tb-pill tb-pill-presentation"
+          onClick={togglePresentationMode}
+          title="Modo presentación: ocultar todos los controles (F9)"
+        >
+          <Presentation size={13} />
+          <span>Presentación</span>
         </button>
       </div>
     </header>
