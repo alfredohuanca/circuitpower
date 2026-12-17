@@ -32,6 +32,71 @@ import { EXAMPLE_CIRCUITS } from '../examples/examples';
 import { buildDefaultParams, getDefinitionById } from '../library/registry';
 
 const MAX_SCOPE_POINTS = 500;
+const REALTIME_DT_STEPS = [1e-6, 4e-6, 10e-6, 20e-6, 50e-6, 100e-6, 200e-6, 500e-6, 1e-3];
+
+export interface SheetTimingAnalysis {
+  maxFreqHz: number;
+  safeRealTimeDt: number;
+  safeRealTimeSteps: number;
+  hasMcu: boolean;
+}
+
+/**
+ * Analiza las frecuencias periódicas de la hoja para elegir un dt de Tiempo Real seguro
+ * sin aliasing estroboscópico (ej. PWM 5 kHz -> dt <= 4 µs en lugar de 1 ms).
+ */
+export function analyzeSheetTiming(sheet: Sheet): SheetTimingAnalysis {
+  let maxFreqHz = 0;
+  let hasMcu = false;
+
+  for (const c of sheet.components) {
+    const def = getDefinitionById(c.definitionId);
+    if (!def) continue;
+    let f = 0;
+    switch (def.modelType) {
+      case 'vsource_pwm':
+        f = Number(c.params.frequency ?? 5000);
+        break;
+      case 'vsource_ac':
+      case 'vsource_3phase':
+        f = Number(c.params.frequency ?? 60);
+        break;
+      case 'clock':
+        f = Number(c.params.frequency ?? 1);
+        break;
+      case 'timer555':
+        f = Number(c.params.frequency ?? 1000);
+        break;
+      case 'industrial_controller':
+        f = Number(c.params.pwmFreq ?? 160);
+        break;
+      case 'mcu_board':
+        hasMcu = true;
+        break;
+      default:
+        break;
+    }
+    if (Number.isFinite(f) && f > maxFreqHz) {
+      maxFreqHz = f;
+    }
+  }
+
+  let safeRealTimeDt: number;
+  if (maxFreqHz > 0) {
+    const limit = 1 / (25 * maxFreqHz);
+    safeRealTimeDt = REALTIME_DT_STEPS[0];
+    for (const candidate of REALTIME_DT_STEPS) {
+      if (candidate <= limit + 1e-12) {
+        safeRealTimeDt = candidate;
+      }
+    }
+  } else {
+    safeRealTimeDt = hasMcu ? 500e-6 : 1e-3;
+  }
+
+  const safeRealTimeSteps = Math.max(1, Math.min(120, Math.round(0.03 / safeRealTimeDt)));
+  return { maxFreqHz, safeRealTimeDt, safeRealTimeSteps, hasMcu };
+}
 
 function cloneProject(p: Project): Project {
   return JSON.parse(JSON.stringify(p)) as Project;
@@ -93,6 +158,10 @@ export interface AppState {
   simSpeed: number;
   currentSpeed: number;
   dt: number;
+  baseDt: number;
+  baseSimSpeed: number;
+  realTimeMode: boolean;
+  prevRealTimeTiming: { dt: number; simSpeed: number } | null;
   integration: IntegrationMethod;
   frame: SimulationFrame | null;
   scopeBuffers: Record<string, ScopeSample[]>;
@@ -168,6 +237,7 @@ export interface AppState {
   setSimSpeed: (speed: number) => void;
   setCurrentSpeed: (speed: number) => void;
   setDt: (dt: number) => void;
+  toggleRealTime: () => void;
   setIntegration: (method: IntegrationMethod) => void;
   ingestFrame: (frame: SimulationFrame) => void;
   clearScopeBuffers: () => void;
@@ -231,6 +301,10 @@ export const useAppStore = create<AppState>((set, get) => {
     simSpeed: initialExample.stepsPerFrame,
     currentSpeed: 50,
     dt: initialExample.dt,
+    baseDt: initialExample.dt,
+    baseSimSpeed: initialExample.stepsPerFrame,
+    realTimeMode: false,
+    prevRealTimeTiming: null,
     integration: 'trapezoidal',
     frame: null,
     scopeBuffers: {},
@@ -659,6 +733,8 @@ export const useAppStore = create<AppState>((set, get) => {
         selectedIds: [],
         scopeBuffers: {},
         frame: null,
+        realTimeMode: false,
+        prevRealTimeTiming: null,
         ercMessages: [],
         circuitRevision: get().circuitRevision + 1,
       });
@@ -666,6 +742,8 @@ export const useAppStore = create<AppState>((set, get) => {
 
     loadProject: (proj, dt, stepsPerFrame) => {
       const sheet = proj.sheets.find((s) => s.id === proj.activeSheetId) ?? proj.sheets[0];
+      const nextDt = dt ?? get().dt;
+      const nextSpeed = stepsPerFrame ?? get().simSpeed;
       set({
         project: cloneProject(proj),
         past: [],
@@ -673,8 +751,12 @@ export const useAppStore = create<AppState>((set, get) => {
         selectedIds: [],
         scopeBuffers: {},
         frame: null,
-        dt: dt ?? get().dt,
-        simSpeed: stepsPerFrame ?? get().simSpeed,
+        dt: nextDt,
+        simSpeed: nextSpeed,
+        baseDt: nextDt,
+        baseSimSpeed: nextSpeed,
+        realTimeMode: false,
+        prevRealTimeTiming: null,
         ercMessages: runERC(sheet, getDefinitionById),
         circuitRevision: get().circuitRevision + 1,
       });
@@ -694,9 +776,31 @@ export const useAppStore = create<AppState>((set, get) => {
 
     setRunning: (running) => set({ running }),
     setColorMode: (colorMode) => set({ colorMode }),
-    setSimSpeed: (simSpeed) => set({ simSpeed }),
+    setSimSpeed: (simSpeed) => set({ simSpeed, realTimeMode: false }),
     setCurrentSpeed: (currentSpeed) => set({ currentSpeed }),
-    setDt: (dt) => set({ dt }),
+    setDt: (dt) => set({ dt, realTimeMode: false }),
+    toggleRealTime: () => {
+      const s = get();
+      if (s.realTimeMode) {
+        const target = s.prevRealTimeTiming ?? { dt: s.baseDt, simSpeed: s.baseSimSpeed };
+        set({
+          dt: target.dt,
+          simSpeed: target.simSpeed,
+          realTimeMode: false,
+          prevRealTimeTiming: null,
+          scopeBuffers: {},
+        });
+      } else {
+        const cfg = analyzeSheetTiming(s.getActiveSheet());
+        set({
+          prevRealTimeTiming: { dt: s.dt, simSpeed: s.simSpeed },
+          dt: cfg.safeRealTimeDt,
+          simSpeed: cfg.safeRealTimeSteps,
+          realTimeMode: true,
+          scopeBuffers: {},
+        });
+      }
+    },
     setIntegration: (integration) => set({ integration }),
 
     ingestFrame: (frame) => {

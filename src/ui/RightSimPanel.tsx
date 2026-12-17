@@ -22,8 +22,8 @@ import {
 import type { SimulationFrame } from '../core/types';
 import { getControllerLayout } from '../core/controllerLayout';
 import { getPlcLayout } from '../plc/layout';
-import { formatPower, formatTime, parseSI } from '../core/si';
-import { useAppStore } from '../editor/store';
+import { formatPower, formatSI, formatTime, parseSI } from '../core/si';
+import { analyzeSheetTiming, useAppStore } from '../editor/store';
 import type { SimController } from '../engine/useSimulationWorker';
 import { getDefinitionById } from '../library/registry';
 
@@ -42,11 +42,14 @@ export const RightSimPanel: React.FC<Props> = ({ simCtrl }) => {
   const setCurrentSpeed = useAppStore((s) => s.setCurrentSpeed);
   const dt = useAppStore((s) => s.dt);
   const setDt = useAppStore((s) => s.setDt);
+  const realTimeMode = useAppStore((s) => s.realTimeMode);
+  const toggleRealTime = useAppStore((s) => s.toggleRealTime);
   const integration = useAppStore((s) => s.integration);
   const setIntegration = useAppStore((s) => s.setIntegration);
   const [frame, setFrame] = useState<SimulationFrame | null>(() => useAppStore.getState().frame);
   const lastUiSyncRef = useRef(0);
   const sheet = useAppStore((s) => s.getActiveSheet());
+  const timingInfo = useMemo(() => analyzeSheetTiming(sheet), [sheet]);
   const ercMessages = useAppStore((s) => s.ercMessages);
   const setSelectedIds = useAppStore((s) => s.setSelectedIds);
   const setViewport = useAppStore((s) => s.setViewport);
@@ -171,14 +174,16 @@ export const RightSimPanel: React.FC<Props> = ({ simCtrl }) => {
             <StepForward size={13} /> Paso único
           </button>
           <button
-            className="secondary-btn"
-            onClick={() => {
-              setDt(1e-3);
-              setSimSpeed(30);
-            }}
-            title="Ajusta dt = 1 ms y 30 pasos/f para ver delays de MCU/PLC en tiempo real (~1×)"
+            className={realTimeMode ? 'primary-btn' : 'secondary-btn'}
+            aria-pressed={realTimeMode}
+            onClick={toggleRealTime}
+            title={
+              realTimeMode
+                ? 'Clic para desactivar Tiempo real y restaurar dt/velocidad previos'
+                : 'Ajusta el dt seguro máximo para este circuito sin distorsionar ondas (sin aliasing)'
+            }
           >
-            Tiempo real (1×)
+            {realTimeMode ? 'Tiempo real ON' : 'Tiempo real (1×)'}
           </button>
         </div>
 
@@ -251,6 +256,27 @@ export const RightSimPanel: React.FC<Props> = ({ simCtrl }) => {
             <option value={2e-3}>2 ms (digital lento)</option>
             <option value={5e-3}>5 ms</option>
           </select>
+          {timingInfo.maxFreqHz > 0 && dt > 1 / (8 * timingInfo.maxFreqHz) && (
+            <div className="sim-alias-warn">
+              <span>
+                Aliasing para {formatSI(timingInfo.maxFreqHz, 'Hz')}: usa dt ≤{' '}
+                {formatTime(timingInfo.safeRealTimeDt)}
+              </span>
+              <button
+                type="button"
+                className="preset-chip"
+                onClick={() => setDt(timingInfo.safeRealTimeDt)}
+              >
+                Ajustar
+              </button>
+            </div>
+          )}
+          {realTimeMode && timingInfo.maxFreqHz > 0 && timingInfo.safeRealTimeDt < 1e-3 && (
+            <div className="si-hint">
+              dt protegido en {formatTime(timingInfo.safeRealTimeDt)} para{' '}
+              {formatSI(timingInfo.maxFreqHz, 'Hz')} sin aliasing.
+            </div>
+          )}
         </div>
 
         <div className="param-select-group">
