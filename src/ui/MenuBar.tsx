@@ -3,7 +3,7 @@
  * y barra de herramientas superior estilo Proteus ISIS.
  */
 
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Copy,
   Download,
@@ -21,9 +21,11 @@ import {
   RotateCcw,
   RotateCw,
   Save,
+  SaveAll,
   Scissors,
   Sun,
   Undo2,
+  X,
   ZoomIn,
   ZoomOut,
   ClipboardPaste,
@@ -33,6 +35,18 @@ import { useAppStore } from '../editor/store';
 import type { SimController } from '../engine/useSimulationWorker';
 import { EXAMPLE_CIRCUITS } from '../examples/examples';
 import { getDefinitionById } from '../library/registry';
+
+function sanitizeFilename(raw: string): string {
+  const clean = raw
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[<>:"/\\|?*\x00-\x1f]/g, '')
+    .trim()
+    .replace(/\s+/g, '_')
+    .replace(/_+/g, '_')
+    .toLowerCase();
+  return clean || 'circuito';
+}
 
 interface Props {
   simCtrl: SimController;
@@ -60,6 +74,7 @@ export const MenuBar: React.FC<Props> = ({ simCtrl, onExportPng, onZoomFit }) =>
   const rotateSelected = useAppStore((s) => s.rotateSelected);
   const mirrorSelected = useAppStore((s) => s.mirrorSelected);
   const updateSettings = useAppStore((s) => s.updateSettings);
+  const updateMetadata = useAppStore((s) => s.updateMetadata);
   const setPickDialogOpen = useAppStore((s) => s.setPickDialogOpen);
   const setRunning = useAppStore((s) => s.setRunning);
   const viewport = useAppStore((s) => s.viewport);
@@ -73,6 +88,13 @@ export const MenuBar: React.FC<Props> = ({ simCtrl, onExportPng, onZoomFit }) =>
 
   const [openMenu, setOpenMenu] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const saveTitleInputRef = useRef<HTMLInputElement | null>(null);
+
+  const [saveAsOpen, setSaveAsOpen] = useState(false);
+  const [draftTitle, setDraftTitle] = useState('');
+  const [draftAuthor, setDraftAuthor] = useState('');
+  const [draftRevision, setDraftRevision] = useState('');
+  const [draftDescription, setDraftDescription] = useState('');
 
   const examplesByCategory = useMemo(() => {
     const map = new Map<string, typeof EXAMPLE_CIRCUITS>();
@@ -95,14 +117,89 @@ export const MenuBar: React.FC<Props> = ({ simCtrl, onExportPng, onZoomFit }) =>
   };
 
   const handleSave = () => {
-    const name = `${project.metadata.title.replace(/\s+/g, '_').toLowerCase()}.circuitmay.json`;
-    downloadText(name, serializeProject(project));
+    const currentProject = useAppStore.getState().project;
+    const name = `${sanitizeFilename(currentProject.metadata.title)}.circuitmay.json`;
+    downloadText(name, serializeProject(currentProject));
     setOpenMenu(null);
   };
 
+  const openSaveAs = () => {
+    const meta = useAppStore.getState().project.metadata;
+    setDraftTitle(meta.title);
+    setDraftAuthor(meta.author);
+    setDraftRevision(meta.revision);
+    setDraftDescription(meta.description ?? '');
+    setOpenMenu(null);
+    setSaveAsOpen(true);
+  };
+
+  const buildUpdatedMetadata = () => {
+    const currentMeta = useAppStore.getState().project.metadata;
+    return {
+      title: draftTitle.trim() || 'Mi Circuito',
+      author: draftAuthor.trim() || currentMeta.author || 'Usuario CircuitMay',
+      revision: draftRevision.trim() || currentMeta.revision || '1.0',
+      date: new Date().toISOString().slice(0, 10),
+      description: draftDescription.trim() || undefined,
+    };
+  };
+
+  const handleConfirmSaveAs = (e?: React.FormEvent) => {
+    e?.preventDefault();
+    const currentProject = useAppStore.getState().project;
+    const meta = buildUpdatedMetadata();
+    updateMetadata(meta);
+    const updatedProj = {
+      ...currentProject,
+      metadata: { ...currentProject.metadata, ...meta },
+    };
+    const name = `${sanitizeFilename(meta.title)}.circuitmay.json`;
+    downloadText(name, serializeProject(updatedProj));
+    setSaveAsOpen(false);
+  };
+
+  const handleRenameOnly = () => {
+    const meta = buildUpdatedMetadata();
+    updateMetadata(meta);
+    setSaveAsOpen(false);
+  };
+
+  useEffect(() => {
+    if (!saveAsOpen) return;
+    const timer = window.setTimeout(() => {
+      saveTitleInputRef.current?.focus();
+      saveTitleInputRef.current?.select();
+    }, 10);
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        setSaveAsOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [saveAsOpen]);
+
+  useEffect(() => {
+    const onSaveShortcut = (e: KeyboardEvent) => {
+      if (!(e.ctrlKey || e.metaKey) || e.key.toLowerCase() !== 's') return;
+      e.preventDefault();
+      if (e.shiftKey) {
+        openSaveAs();
+      } else {
+        handleSave();
+      }
+    };
+    window.addEventListener('keydown', onSaveShortcut);
+    return () => window.removeEventListener('keydown', onSaveShortcut);
+  }, []);
+
   const handleExportSpice = () => {
     const cir = exportToSpiceNetlist(project, sheet, getDefinitionById);
-    downloadText(`${project.metadata.title.replace(/\s+/g, '_')}.cir`, cir, 'text/plain');
+    downloadText(`${sanitizeFilename(project.metadata.title)}.cir`, cir, 'text/plain');
     setOpenMenu(null);
   };
 
@@ -127,6 +224,7 @@ export const MenuBar: React.FC<Props> = ({ simCtrl, onExportPng, onZoomFit }) =>
   };
 
   return (
+    <>
     <header className="top-chrome" onMouseLeave={() => setOpenMenu(null)}>
       <input
         ref={fileInputRef}
@@ -150,7 +248,9 @@ export const MenuBar: React.FC<Props> = ({ simCtrl, onExportPng, onZoomFit }) =>
               <button onClick={closeAnd(() => fileInputRef.current?.click())}>
                 Abrir proyecto (.circuitmay.json)...
               </button>
-              <button onClick={handleSave}>Guardar proyecto (.circuitmay.json)</button>
+              <hr />
+              <button onClick={handleSave}>Guardar proyecto (.circuitmay.json) (Ctrl+S)</button>
+              <button onClick={openSaveAs}>Guardar como... (Ctrl+Shift+S)</button>
               <hr />
               <button onClick={handleExportSpice}>Exportar netlist SPICE (.cir)</button>
               <button onClick={closeAnd(onExportPng)}>Exportar esquema PNG</button>
@@ -329,13 +429,21 @@ export const MenuBar: React.FC<Props> = ({ simCtrl, onExportPng, onZoomFit }) =>
                 <div><code>Doble clic</code> — Editar propiedades</div>
                 <div><code>Clic derecho</code> — Ver en Scope / Menú</div>
                 <div><code>F8</code> — Zoom a todo | <code>F9</code> — Modo presentación</div>
+                <div><code>Ctrl+S / Ctrl+Shift+S</code> — Guardar / Guardar como</div>
                 <div><code>Esc</code> — Selección / Salir de presentación</div>
               </div>
             </div>
           )}
         </div>
 
-        <div className="project-title-badge">{project.metadata.title}</div>
+        <button
+          type="button"
+          className="project-title-badge"
+          onClick={openSaveAs}
+          title="Renombrar o Guardar como... (Ctrl+Shift+S)"
+        >
+          {project.metadata.title}
+        </button>
       </nav>
 
       {/* Barra de Herramientas Superior */}
@@ -346,8 +454,11 @@ export const MenuBar: React.FC<Props> = ({ simCtrl, onExportPng, onZoomFit }) =>
         <button className="tb-btn" onClick={() => fileInputRef.current?.click()} title="Abrir .circuitmay.json">
           <FolderOpen size={15} />
         </button>
-        <button className="tb-btn" onClick={handleSave} title="Guardar .circuitmay.json">
+        <button className="tb-btn" onClick={handleSave} title="Guardar proyecto (.circuitmay.json) (Ctrl+S)">
           <Save size={15} />
+        </button>
+        <button className="tb-btn" onClick={openSaveAs} title="Guardar como... (Ctrl+Shift+S)">
+          <SaveAll size={15} />
         </button>
         <span className="tb-sep" />
         <button className="tb-btn" onClick={undo} disabled={pastLen === 0} title="Deshacer (Ctrl+Z)">
@@ -443,5 +554,95 @@ export const MenuBar: React.FC<Props> = ({ simCtrl, onExportPng, onZoomFit }) =>
         </button>
       </div>
     </header>
+
+    {saveAsOpen && (
+      <div className="modal-backdrop" onClick={() => setSaveAsOpen(false)}>
+        <form
+          className="props-modal save-as-modal"
+          onClick={(e) => e.stopPropagation()}
+          onSubmit={handleConfirmSaveAs}
+        >
+          <div className="modal-header">
+            <span>Guardar proyecto como...</span>
+            <button type="button" className="icon-btn" onClick={() => setSaveAsOpen(false)} aria-label="Cerrar">
+              <X size={16} />
+            </button>
+          </div>
+
+          <div className="props-body">
+            <div className="save-as-field">
+              <label htmlFor="save-as-title">Nombre del circuito / proyecto</label>
+              <input
+                id="save-as-title"
+                ref={saveTitleInputRef}
+                type="text"
+                value={draftTitle}
+                onChange={(e) => setDraftTitle(e.target.value)}
+                placeholder="Ej. Inversor puente H 48V"
+                required
+              />
+            </div>
+
+            <div className="save-as-filename-preview">
+              <span>Archivo:</span>
+              <code>{sanitizeFilename(draftTitle || 'mi_circuito')}.circuitmay.json</code>
+            </div>
+
+            <div className="save-as-row-2">
+              <div className="save-as-field">
+                <label htmlFor="save-as-author">Autor (cajetín)</label>
+                <input
+                  id="save-as-author"
+                  type="text"
+                  value={draftAuthor}
+                  onChange={(e) => setDraftAuthor(e.target.value)}
+                  placeholder="Usuario CircuitMay"
+                />
+              </div>
+              <div className="save-as-field">
+                <label htmlFor="save-as-revision">Revisión</label>
+                <input
+                  id="save-as-revision"
+                  type="text"
+                  value={draftRevision}
+                  onChange={(e) => setDraftRevision(e.target.value)}
+                  placeholder="1.0"
+                />
+              </div>
+            </div>
+
+            <div className="save-as-field">
+              <label htmlFor="save-as-desc">Descripción (opcional)</label>
+              <input
+                id="save-as-desc"
+                type="text"
+                value={draftDescription}
+                onChange={(e) => setDraftDescription(e.target.value)}
+                placeholder="Notas breves sobre el circuito"
+              />
+            </div>
+          </div>
+
+          <div className="modal-footer">
+            <button
+              type="button"
+              className="secondary-btn"
+              style={{ marginRight: 'auto' }}
+              onClick={handleRenameOnly}
+              title="Actualizar solo el nombre y metadatos en el esquema y cajetín sin descargar"
+            >
+              Solo renombrar
+            </button>
+            <button type="button" className="secondary-btn" onClick={() => setSaveAsOpen(false)}>
+              Cancelar
+            </button>
+            <button type="submit" className="primary-btn">
+              Guardar archivo
+            </button>
+          </div>
+        </form>
+      </div>
+    )}
+    </>
   );
 };

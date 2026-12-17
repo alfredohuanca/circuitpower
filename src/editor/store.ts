@@ -226,6 +226,7 @@ export interface AppState {
 
   // Configuración y proyecto
   updateSettings: (patch: Partial<Project['settings']>) => void;
+  updateMetadata: (patch: Partial<Project['metadata']>) => void;
   newProject: () => void;
   loadProject: (proj: Project, dt?: number, stepsPerFrame?: number) => void;
   loadExample: (exampleId: string) => void;
@@ -722,6 +723,12 @@ export const useAppStore = create<AppState>((set, get) => {
       if (patch.theme && typeof document !== 'undefined') {
         document.body.className = patch.theme === 'light' ? 'theme-light' : 'theme-dark';
       }
+    },
+
+    updateMetadata: (patch) => {
+      commitProject((p) => {
+        p.metadata = { ...p.metadata, ...patch };
+      }, false);
     },
 
     newProject: () => {
