@@ -393,6 +393,26 @@ export function drawComponentSymbol(
         ctx.lineTo(0.55 * u, 0.68 * u);
         ctx.closePath();
         ctx.fill();
+
+        // Diodo antiparalelo integrado (Emisor -> Colector)
+        const hasDiode = Boolean(effectiveParams.hasDiode ?? def.fixedParams?.hasDiode ?? false);
+        if (hasDiode) {
+          const dx = 1.85;
+          line(1, 1.3, dx, 1.3, pCol(2));
+          line(dx, 1.3, dx, 0.22, pCol(2));
+          line(dx, -0.22, dx, -1.3, pCol(1));
+          line(dx, -1.3, 1, -1.3, pCol(1));
+          circle(1, 1.3, 0.08, true, pCol(2));
+          circle(1, -1.3, 0.08, true, pCol(1));
+          ctx.fillStyle = stroke;
+          ctx.beginPath();
+          ctx.moveTo(dx * u, -0.22 * u);
+          ctx.lineTo((dx - 0.24) * u, 0.22 * u);
+          ctx.lineTo((dx + 0.24) * u, 0.22 * u);
+          ctx.closePath();
+          ctx.fill();
+          line(dx - 0.26, -0.22, dx + 0.26, -0.22, pCol(1));
+        }
       } else {
         line(-0.15, -0.7, -0.15, -0.25);
         line(-0.15, -0.15, -0.15, 0.15);
@@ -403,6 +423,35 @@ export function drawComponentSymbol(
         line(1, 0.5, 1, 2, pCol(2));
         line(-0.15, 0, 1, 0, pCol(2));
         line(1, 0, 1, 0.5, pCol(2));
+
+        // Diodo parásito de cuerpo en MOSFET (N-ch: S->D, P-ch: D->S)
+        const hasBodyDiode =
+          def.symbolId !== 'jfet_n' && Boolean(effectiveParams.hasBodyDiode ?? false);
+        if (hasBodyDiode) {
+          const dx = 1.75;
+          const isP = def.symbolId === 'mosfet_p';
+          line(1, 1.15, dx, 1.15, pCol(2));
+          line(dx, 1.15, dx, 0.2, pCol(2));
+          line(dx, -0.2, dx, -1.15, pCol(1));
+          line(dx, -1.15, 1, -1.15, pCol(1));
+          circle(1, 1.15, 0.08, true, pCol(2));
+          circle(1, -1.15, 0.08, true, pCol(1));
+          ctx.fillStyle = stroke;
+          ctx.beginPath();
+          if (isP) {
+            ctx.moveTo(dx * u, 0.2 * u);
+            ctx.lineTo((dx - 0.22) * u, -0.2 * u);
+            ctx.lineTo((dx + 0.22) * u, -0.2 * u);
+          } else {
+            ctx.moveTo(dx * u, -0.2 * u);
+            ctx.lineTo((dx - 0.22) * u, 0.2 * u);
+            ctx.lineTo((dx + 0.22) * u, 0.2 * u);
+          }
+          ctx.closePath();
+          ctx.fill();
+          const barY = isP ? 0.2 : -0.2;
+          line(dx - 0.24, barY, dx + 0.24, barY, isP ? pCol(2) : pCol(1));
+        }
       }
       break;
     }
@@ -416,11 +465,12 @@ export function drawComponentSymbol(
       line(-3, 2, -2.2, 2, pCol(4));
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.font = `700 ${Math.round(u * 0.54)}px ${UI_FONT}`;
-      ctx.fillText('IGBT 1/2', -0.45 * u, -0.32 * u);
-      ctx.font = `600 ${Math.round(u * 0.48)}px ${UI_FONT}`;
-      ctx.fillText('BRIDGE', -0.45 * u, 0.36 * u);
+      const title = def.name === 'IGBT-HALF-BRIDGE' ? 'IGBT 1/2' : def.name;
+      ctx.font = `700 ${Math.round(u * (title.length > 9 ? 0.36 : 0.54))}px ${UI_FONT}`;
+      ctx.fillText(title, -0.2 * u, -0.35 * u, 3.8 * u);
       ctx.font = `600 ${Math.round(u * 0.42)}px ${UI_FONT}`;
+      ctx.fillText(def.name === 'IGBT-HALF-BRIDGE' ? 'BRIDGE' : '2×IGBT+D', -0.2 * u, 0.36 * u);
+      ctx.font = `600 ${Math.round(u * 0.4)}px ${UI_FONT}`;
       ctx.textAlign = 'left';
       ctx.fillText('GH', -2.0 * u, -2 * u);
       ctx.fillText('GL', -2.0 * u, 2 * u);

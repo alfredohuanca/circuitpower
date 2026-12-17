@@ -3,7 +3,7 @@
  * Organizado por Categoría → Subcategoría → Fabricante / Familia.
  */
 
-import type { ComponentDefinition } from '../core/types';
+import type { ComponentDefinition, ParamDef } from '../core/types';
 import { buildMcuPinDefs, MCU_BOARDS } from '../mcu/boards';
 import {
   PARAMS_BJT,
@@ -843,7 +843,7 @@ function makeSemiconductors(): ComponentDefinition[] {
     ['diode_1n4007', '1N4007', 'Diodos Rectificadores', 'ON Semi', 0.7, 0.1, 'Diodo rectificador 1000V 1A'],
     ['diode_1n5408', '1N5408', 'Diodos de Potencia', 'Vishay', 0.75, 0.04, 'Diodo rectificador de potencia 1000V 3A'],
     ['diode_uf4007', 'UF4007', 'Diodos Rápidos', 'Vishay', 0.8, 0.08, 'Diodo ultrarrápido de rueda libre 1000V 1A'],
-    ['diode_mur1560', 'MUR1560', 'Diodos de Potencia', 'ON Semi', 0.9, 0.02, 'Diodo ultrarrápido de potencia 600V 15A (rueda libre IGBT)'],
+    ['diode_mur1560', 'MUR1560', 'Diodos de Potencia', 'ON Semi', 1.2, 0.025, 'Diodo ultrarrápido 600V 15A TO-220AC (trr 50 ns, Vf 1.2 V)'],
     ['diode_1n5819', '1N5819', 'Diodos Schottky', 'Vishay', 0.35, 0.08, 'Diodo Schottky baja caída 40V 1A'],
     ['diode_1n5822', '1N5822', 'Diodos Schottky', 'Vishay', 0.38, 0.04, 'Diodo Schottky 40V 3A'],
     ['diode_mbr20100', 'MBR20100', 'Diodos Schottky', 'ON Semi', 0.45, 0.02, 'Diodo Schottky de potencia 100V 20A'],
@@ -864,7 +864,7 @@ function makeSemiconductors(): ComponentDefinition[] {
       refPrefix: 'D',
       iec81346Prefix: 'V',
       symbolId: sub.includes('Schottky') ? 'diode_schottky' : 'diode',
-      packageName: 'DO-41',
+      packageName: name === 'MUR1560' ? 'TO-220AC' : 'DO-41',
       pins: PINS_2H_POLAR,
       params: PARAMS_DIODE(vf, rs),
       modelType: 'diode',
@@ -994,22 +994,22 @@ function makeSemiconductors(): ComponentDefinition[] {
     });
   }
 
-  // MOSFETs N y P + JFET
-  const mosfets: [string, string, 'mosfet_n' | 'mosfet_p' | 'jfet_n', number, number, string, string][] = [
-    ['nmos_2n7000', '2N7000', 'mosfet_n', 2.0, 1.8, 'ON Semi', 'MOSFET Canal N pequeña señal 60V 200mA'],
-    ['nmos_bs170', 'BS170', 'mosfet_n', 2.1, 1.2, 'ON Semi', 'MOSFET Canal N conmutación 60V 500mA'],
-    ['nmos_irf540', 'IRF540N', 'mosfet_n', 3.0, 0.044, 'Infineon', 'MOSFET Canal N potencia 100V 33A'],
-    ['nmos_irfz44n', 'IRFZ44N', 'mosfet_n', 3.0, 0.018, 'Infineon', 'MOSFET Canal N potencia 55V 49A'],
-    ['nmos_irlz44n', 'IRLZ44N', 'mosfet_n', 1.5, 0.022, 'Infineon', 'MOSFET Canal N nivel lógico 55V 47A'],
-    ['nmos_irf840', 'IRF840', 'mosfet_n', 3.5, 0.85, 'Vishay', 'MOSFET Canal N alta tensión 500V 8A'],
-    ['nmos_sic_c2m', 'C2M0080120D', 'mosfet_n', 2.6, 0.08, 'Wolfspeed', 'MOSFET SiC 1200V 36A carburo de silicio'],
-    ['pmos_irf9540', 'IRF9540N', 'mosfet_p', 3.0, 0.117, 'Infineon', 'MOSFET Canal P potencia -100V -23A'],
-    ['pmos_bs250', 'BS250', 'mosfet_p', 2.0, 3.5, 'ON Semi', 'MOSFET Canal P señal -45V -180mA'],
-    ['pmos_irf4905', 'IRF4905', 'mosfet_p', 3.0, 0.02, 'Infineon', 'MOSFET Canal P alta corriente -55V -74A'],
-    ['jfet_2n3819', '2N3819', 'jfet_n', -3.0, 50, 'ON Semi', 'Transistor JFET Canal N RF / audio'],
-    ['jfet_j201', 'J201', 'jfet_n', -1.5, 100, 'ON Semi', 'Transistor JFET Canal N bajo ruido'],
+  // MOSFETs N y P + JFET (con encapsulado real y diodo parásito de cuerpo)
+  const mosfets: [string, string, 'mosfet_n' | 'mosfet_p' | 'jfet_n', number, number, string, string, string][] = [
+    ['nmos_2n7000', '2N7000', 'mosfet_n', 2.0, 1.8, 'ON Semi', 'TO-92', 'MOSFET Canal N pequeña señal 60V 200mA'],
+    ['nmos_bs170', 'BS170', 'mosfet_n', 2.1, 1.2, 'ON Semi', 'TO-92', 'MOSFET Canal N conmutación 60V 500mA'],
+    ['nmos_irf540', 'IRF540N', 'mosfet_n', 3.0, 0.044, 'Infineon', 'TO-220AB', 'MOSFET Canal N potencia 100V 33A Rds(on) 44mΩ'],
+    ['nmos_irfz44n', 'IRFZ44N', 'mosfet_n', 3.0, 0.0175, 'Infineon', 'TO-220AB', 'MOSFET Canal N potencia 55V 49A Rds(on) 17.5mΩ'],
+    ['nmos_irlz44n', 'IRLZ44N', 'mosfet_n', 1.5, 0.022, 'Infineon', 'TO-220AB', 'MOSFET Canal N nivel lógico 55V 47A Rds(on) 22mΩ'],
+    ['nmos_irf840', 'IRF840', 'mosfet_n', 3.0, 0.85, 'Vishay', 'TO-220AB', 'MOSFET Canal N alta tensión 500V 8A Rds(on) 0.85Ω'],
+    ['nmos_sic_c2m', 'C2M0080120D', 'mosfet_n', 2.6, 0.08, 'Wolfspeed', 'TO-247-3', 'MOSFET SiC 1200V 36A carburo de silicio 80mΩ'],
+    ['pmos_irf9540', 'IRF9540N', 'mosfet_p', 3.0, 0.117, 'Infineon', 'TO-220AB', 'MOSFET Canal P potencia -100V -23A Rds(on) 117mΩ'],
+    ['pmos_bs250', 'BS250', 'mosfet_p', 2.0, 3.5, 'ON Semi', 'TO-92', 'MOSFET Canal P señal -45V -180mA'],
+    ['pmos_irf4905', 'IRF4905', 'mosfet_p', 3.0, 0.02, 'Infineon', 'TO-220AB', 'MOSFET Canal P alta corriente -55V -74A Rds(on) 20mΩ'],
+    ['jfet_2n3819', '2N3819', 'jfet_n', -3.0, 50, 'ON Semi', 'TO-92', 'Transistor JFET Canal N RF / audio'],
+    ['jfet_j201', 'J201', 'jfet_n', -1.5, 100, 'ON Semi', 'TO-92', 'Transistor JFET Canal N bajo ruido'],
   ];
-  for (const [id, name, modelType, vth, ron, mfr, desc] of mosfets) {
+  for (const [id, name, modelType, vth, ron, mfr, pkg, desc] of mosfets) {
     list.push({
       id,
       name,
@@ -1022,23 +1022,24 @@ function makeSemiconductors(): ComponentDefinition[] {
       refPrefix: 'Q',
       iec81346Prefix: 'V',
       symbolId: modelType,
-      packageName: 'TO-220',
+      packageName: pkg,
       pins: PINS_3_TRANSISTOR,
-      params: PARAMS_MOSFET(vth, ron),
+      params: PARAMS_MOSFET(vth, ron, modelType !== 'jfet_n', 0.9),
       modelType,
     });
   }
 
-  // IGBTs y módulos IGBT
-  const igbts: [string, string, number, number, number, string, string][] = [
-    ['igbt_irg4pc50', 'IRG4PC50U', 5.0, 1.65, 0.03, 'Infineon', 'IGBT ultrarrápido 600V 55A para inversores/PWM'],
-    ['igbt_ikw40n120', 'IKW40N120H3', 5.5, 1.85, 0.04, 'Infineon', 'IGBT 1200V 40A con diodo antiparalelo integrado'],
-    ['igbt_fga25n120', 'FGA25N120ANTD', 5.0, 1.7, 0.05, 'ON Semi', 'IGBT 1200V 25A calentamiento por inducción / VFD'],
-    ['igbt_stgw30h60', 'STGW30H60DFB', 5.2, 1.6, 0.035, 'STMicro', 'IGBT 600V 30A alta velocidad con diodo'],
-    ['igbt_igw50n60', 'IGW50N60T', 5.0, 1.5, 0.025, 'Infineon', 'IGBT TrenchStop 600V 50A'],
-    ['igbt_skm100gb', 'SKM100GB12T4', 5.8, 1.8, 0.015, 'Semikron', 'IGBT módulo industrial 1200V 100A'],
+  // IGBTs discretos con parámetros reales de hoja de datos (con y sin diodo antiparalelo)
+  const igbts: [string, string, number, number, number, boolean, number, string, string, string][] = [
+    ['igbt_irg4pc50', 'IRG4PC50U', 4.5, 1.65, 0.03, false, 1.4, 'Infineon', 'TO-247AC', 'IGBT ultrarrápido 600V 55A sin diodo antiparalelo (TO-247AC)'],
+    ['igbt_irg4pc50ud', 'IRG4PC50UD', 4.5, 1.65, 0.03, true, 1.4, 'Infineon', 'TO-247AC', 'IGBT ultrarrápido 600V 55A con diodo HEXFRED antiparalelo integrado'],
+    ['igbt_ikw40n120', 'IKW40N120H3', 5.8, 2.05, 0.035, true, 1.8, 'Infineon', 'PG-TO-247-3', 'IGBT HighSpeed 3 1200V 40A con diodo antiparalelo integrado'],
+    ['igbt_fga25n120', 'FGA25N120ANTD', 5.5, 2.0, 0.045, true, 1.8, 'ON Semi', 'TO-3P', 'IGBT NPT Trench 1200V 25A con diodo antiparalelo integrado (inducción / VFD)'],
+    ['igbt_stgw30h60', 'STGW30H60DFB', 6.0, 1.55, 0.03, true, 2.0, 'STMicro', 'TO-247', 'IGBT High Speed HB 600V 30A con diodo antiparalelo integrado'],
+    ['igbt_igw50n60', 'IGW50N60T', 5.8, 1.5, 0.025, false, 1.65, 'Infineon', 'PG-TO-247-3', 'IGBT TrenchStop 600V 50A sin diodo antiparalelo'],
+    ['igbt_ikw50n60', 'IKW50N60T', 5.8, 1.5, 0.025, true, 1.65, 'Infineon', 'PG-TO-247-3', 'IGBT DuoPack TrenchStop 600V 50A con diodo EmCon antiparalelo integrado'],
   ];
-  for (const [id, name, vth, vcesat, ron, mfr, desc] of igbts) {
+  for (const [id, name, vth, vcesat, ron, hasDiode, diodeVf, mfr, pkg, desc] of igbts) {
     list.push({
       id,
       name,
@@ -1047,18 +1048,18 @@ function makeSemiconductors(): ComponentDefinition[] {
       manufacturer: mfr,
       library: 'POWER_IGBT',
       description: desc,
-      aliases: ['igbt', 'potencia', 'inversor', name.toLowerCase()],
+      aliases: ['igbt', 'potencia', 'inversor', name.toLowerCase(), hasDiode ? 'antiparalelo diodo' : 'discreto'],
       refPrefix: 'Q',
       iec81346Prefix: 'V',
       symbolId: 'igbt',
-      packageName: 'TO-247',
+      packageName: pkg,
       pins: PINS_3_TRANSISTOR,
-      params: PARAMS_IGBT(vth, vcesat, ron),
+      params: PARAMS_IGBT(vth, vcesat, ron, hasDiode, diodeVf),
       modelType: 'igbt',
     });
   }
 
-  // Módulos compuestos de potencia IGBT
+  // Módulos compuestos reales de potencia IGBT (Medio Puente y Puente Trifásico)
   list.push(
     {
       id: 'igbt_half_bridge_mod',
@@ -1074,7 +1075,41 @@ function makeSemiconductors(): ComponentDefinition[] {
       symbolId: 'igbt_half_bridge',
       packageName: 'SEMITRANS-2',
       pins: PINS_IGBT_HB,
-      params: PARAMS_IGBT(5.0, 1.5, 0.03),
+      params: PARAMS_IGBT(5.0, 1.5, 0.03, true, 0.9),
+      modelType: 'igbt_half_bridge',
+    },
+    {
+      id: 'igbt_skm100gb',
+      name: 'SKM100GB12T4',
+      category: 'Semiconductores',
+      subcategory: 'Módulos IGBT',
+      manufacturer: 'Semikron',
+      library: 'POWER_IGBT',
+      description: 'Módulo Medio Puente SEMITRANS 2 (2 IGBT4 + 2 diodos CAL4) 1200V 100A (Vge(th) 5.8V, Vce(sat) 1.8V)',
+      aliases: ['skm100gb12t4', 'semikron', 'medio puente', 'half bridge', 'igbt', 'modulo'],
+      refPrefix: 'M',
+      iec81346Prefix: 'V',
+      symbolId: 'igbt_half_bridge',
+      packageName: 'SEMITRANS 2',
+      pins: PINS_IGBT_HB,
+      params: PARAMS_IGBT(5.8, 1.8, 0.015, true, 2.2),
+      modelType: 'igbt_half_bridge',
+    },
+    {
+      id: 'igbt_cm100dy',
+      name: 'CM100DY-24A',
+      category: 'Semiconductores',
+      subcategory: 'Módulos IGBT',
+      manufacturer: 'Mitsubishi',
+      library: 'POWER_IGBT',
+      description: 'Módulo Medio Puente Dual IGBTMOD (2 IGBT + 2 diodos rueda libre) 1200V 100A (Vge(th) 6.0V, Vce(sat) 2.1V)',
+      aliases: ['cm100dy', 'mitsubishi', 'medio puente', 'half bridge', 'igbt', 'traccion', 'vfd'],
+      refPrefix: 'M',
+      iec81346Prefix: 'V',
+      symbolId: 'igbt_half_bridge',
+      packageName: 'Dual IGBTMOD',
+      pins: PINS_IGBT_HB,
+      params: PARAMS_IGBT(6.0, 2.1, 0.018, true, 2.2),
       modelType: 'igbt_half_bridge',
     },
     {
@@ -1091,7 +1126,7 @@ function makeSemiconductors(): ComponentDefinition[] {
       symbolId: 'igbt_3phase',
       packageName: 'ECONOPACK-3',
       pins: PINS_IGBT_3PH,
-      params: PARAMS_IGBT(5.0, 1.5, 0.03),
+      params: PARAMS_IGBT(5.0, 1.5, 0.03, true, 0.9),
       modelType: 'igbt_3phase_bridge',
     }
   );
@@ -2514,52 +2549,206 @@ function makeExtendedCommercialParts(): ComponentDefinition[] {
     });
   }
 
-  // Semiconductores comerciales extra (BJT, MOSFET, IGBT, Diodos)
-  const extraSemi: [string, string, string, ComponentDefinition['modelType'], string, string][] = [
-    ['bjt_bd139', 'BD139', 'Transistores BJT NPN', 'bjt_npn', 'STMicro', 'Transistor BJT NPN media potencia 80V 1.5A'],
-    ['bjt_bd140', 'BD140', 'Transistores BJT PNP', 'bjt_pnp', 'STMicro', 'Transistor BJT PNP media potencia -80V -1.5A'],
-    ['bjt_mje13007', 'MJE13007', 'Transistores BJT NPN', 'bjt_npn', 'ON Semi', 'Transistor NPN alta tensión 400V 8A fuentes SMPS'],
-    ['bjt_2sc5200', '2SC5200', 'Transistores BJT NPN', 'bjt_npn', 'Toshiba', 'Transistor NPN potencia audio 230V 15A'],
-    ['bjt_2sa1943', '2SA1943', 'Transistores BJT PNP', 'bjt_pnp', 'Toshiba', 'Transistor PNP potencia audio -230V -15A'],
-    ['nmos_irf3205', 'IRF3205', 'MOSFET Canal N', 'mosfet_n', 'Infineon', 'MOSFET Canal N potencia 55V 110A 8mΩ'],
-    ['nmos_irfp250', 'IRFP250N', 'MOSFET Canal N', 'mosfet_n', 'Infineon', 'MOSFET Canal N 200V 30A TO-247'],
-    ['nmos_irfp460', 'IRFP460', 'MOSFET Canal N', 'mosfet_n', 'Vishay', 'MOSFET Canal N 500V 20A TO-247'],
-    ['nmos_stp55nf06', 'STP55NF06', 'MOSFET Canal N', 'mosfet_n', 'STMicro', 'MOSFET Canal N 60V 50A'],
-    ['nmos_ao3400', 'AO3400A', 'MOSFET Canal N', 'mosfet_n', 'Alpha & Omega', 'MOSFET Canal N SMD 30V 5.7A'],
-    ['pmos_ao3401', 'AO3401A', 'MOSFET Canal P', 'mosfet_p', 'Alpha & Omega', 'MOSFET Canal P SMD -30V -4A'],
-    ['igbt_rgw60ts65', 'RGW60TS65', 'IGBT de Potencia', 'igbt', 'ROHM', 'IGBT 650V 60A baja pérdida'],
-    ['igbt_hgtg30n60', 'HGTG30N60A4D', 'IGBT de Potencia', 'igbt', 'ON Semi', 'IGBT SMPS 600V 60A ultrarrápido'],
-    ['igbt_cm100dy', 'CM100DY-24A', 'IGBT de Potencia', 'igbt', 'Mitsubishi', 'IGBT 1200V 100A tracción/VFD'],
-    ['diode_fr107', 'FR107', 'Diodos Rápidos', 'diode', 'Vishay', 'Diodo recuperación rápida 1000V 1A'],
-    ['diode_her308', 'HER308', 'Diodos Rápidos', 'diode', 'Vishay', 'Diodo alta eficiencia 1000V 3A'],
-    ['diode_ss34', 'SS34', 'Diodos Schottky', 'diode', 'ON Semi', 'Diodo Schottky SMD 40V 3A'],
-    ['diode_byv26c', 'BYV26C', 'Diodos de Potencia', 'diode', 'Vishay', 'Diodo avalancha ultrarrápido 600V 1A'],
+  // Semiconductores comerciales con parámetros y encapsulados reales de hoja de datos
+  const extraSemi: Array<{
+    id: string;
+    name: string;
+    sub: string;
+    modelType: ComponentDefinition['modelType'];
+    mfr: string;
+    pkg: string;
+    desc: string;
+    params: ParamDef[];
+  }> = [
+    {
+      id: 'bjt_bd139',
+      name: 'BD139',
+      sub: 'Transistores BJT NPN',
+      modelType: 'bjt_npn',
+      mfr: 'STMicro',
+      pkg: 'TO-126',
+      desc: 'Transistor BJT NPN media potencia 80V 1.5A (hFE 40–250)',
+      params: PARAMS_BJT(100),
+    },
+    {
+      id: 'bjt_bd140',
+      name: 'BD140',
+      sub: 'Transistores BJT PNP',
+      modelType: 'bjt_pnp',
+      mfr: 'STMicro',
+      pkg: 'TO-126',
+      desc: 'Transistor BJT PNP media potencia -80V -1.5A (hFE 40–250)',
+      params: PARAMS_BJT(100),
+    },
+    {
+      id: 'bjt_mje13007',
+      name: 'MJE13007',
+      sub: 'Transistores BJT NPN',
+      modelType: 'bjt_npn',
+      mfr: 'ON Semi',
+      pkg: 'TO-220AB',
+      desc: 'Transistor NPN alta tensión 400V 8A fuentes SMPS (hFE 8–40)',
+      params: PARAMS_BJT(20),
+    },
+    {
+      id: 'bjt_2sc5200',
+      name: '2SC5200',
+      sub: 'Transistores BJT NPN',
+      modelType: 'bjt_npn',
+      mfr: 'Toshiba',
+      pkg: 'TO-3P(L)',
+      desc: 'Transistor NPN potencia audio 230V 15A (hFE 55–160)',
+      params: PARAMS_BJT(80),
+    },
+    {
+      id: 'bjt_2sa1943',
+      name: '2SA1943',
+      sub: 'Transistores BJT PNP',
+      modelType: 'bjt_pnp',
+      mfr: 'Toshiba',
+      pkg: 'TO-3P(L)',
+      desc: 'Transistor PNP potencia audio -230V -15A (hFE 55–160)',
+      params: PARAMS_BJT(80),
+    },
+    {
+      id: 'nmos_irf3205',
+      name: 'IRF3205',
+      sub: 'MOSFET Canal N',
+      modelType: 'mosfet_n',
+      mfr: 'Infineon',
+      pkg: 'TO-220AB',
+      desc: 'MOSFET Canal N potencia 55V 110A Rds(on) 8mΩ con diodo de cuerpo',
+      params: PARAMS_MOSFET(3.0, 0.008, true, 1.3),
+    },
+    {
+      id: 'nmos_irfp250',
+      name: 'IRFP250N',
+      sub: 'MOSFET Canal N',
+      modelType: 'mosfet_n',
+      mfr: 'Infineon',
+      pkg: 'TO-247AC',
+      desc: 'MOSFET Canal N 200V 30A Rds(on) 75mΩ con diodo de cuerpo',
+      params: PARAMS_MOSFET(3.0, 0.075, true, 1.3),
+    },
+    {
+      id: 'nmos_irfp460',
+      name: 'IRFP460',
+      sub: 'MOSFET Canal N',
+      modelType: 'mosfet_n',
+      mfr: 'Vishay',
+      pkg: 'TO-247AD',
+      desc: 'MOSFET Canal N 500V 20A Rds(on) 0.27Ω con diodo de cuerpo',
+      params: PARAMS_MOSFET(3.0, 0.27, true, 1.4),
+    },
+    {
+      id: 'nmos_stp55nf06',
+      name: 'STP55NF06',
+      sub: 'MOSFET Canal N',
+      modelType: 'mosfet_n',
+      mfr: 'STMicro',
+      pkg: 'TO-220',
+      desc: 'MOSFET Canal N 60V 50A Rds(on) 18mΩ con diodo de cuerpo',
+      params: PARAMS_MOSFET(3.0, 0.018, true, 1.2),
+    },
+    {
+      id: 'nmos_ao3400',
+      name: 'AO3400A',
+      sub: 'MOSFET Canal N',
+      modelType: 'mosfet_n',
+      mfr: 'Alpha & Omega',
+      pkg: 'SOT-23',
+      desc: 'MOSFET Canal N SMD 30V 5.7A Rds(on) 27mΩ con diodo de cuerpo',
+      params: PARAMS_MOSFET(1.05, 0.027, true, 0.75),
+    },
+    {
+      id: 'pmos_ao3401',
+      name: 'AO3401A',
+      sub: 'MOSFET Canal P',
+      modelType: 'mosfet_p',
+      mfr: 'Alpha & Omega',
+      pkg: 'SOT-23',
+      desc: 'MOSFET Canal P SMD -30V -4A Rds(on) 50mΩ con diodo de cuerpo',
+      params: PARAMS_MOSFET(0.9, 0.05, true, 0.75),
+    },
+    {
+      id: 'igbt_rgw60ts65',
+      name: 'RGW60TS65',
+      sub: 'IGBT de Potencia',
+      modelType: 'igbt',
+      mfr: 'ROHM',
+      pkg: 'TO-247N',
+      desc: 'IGBT Field Stop Trench 650V 30A (60A@25°C) con diodo FRD antiparalelo',
+      params: PARAMS_IGBT(6.0, 1.5, 0.03, true, 1.7),
+    },
+    {
+      id: 'igbt_hgtg30n60',
+      name: 'HGTG30N60A4D',
+      sub: 'IGBT de Potencia',
+      modelType: 'igbt',
+      mfr: 'ON Semi',
+      pkg: 'TO-247',
+      desc: 'IGBT SMPS 600V 30A (60A@25°C) ultrarrápido con diodo Hyperfast antiparalelo',
+      params: PARAMS_IGBT(5.2, 1.8, 0.035, true, 2.2),
+    },
+    {
+      id: 'diode_fr107',
+      name: 'FR107',
+      sub: 'Diodos Rápidos',
+      modelType: 'diode',
+      mfr: 'Vishay',
+      pkg: 'DO-41',
+      desc: 'Diodo recuperación rápida 1000V 1A (trr 500 ns, Vf 1.3 V)',
+      params: PARAMS_DIODE(1.3, 0.15),
+    },
+    {
+      id: 'diode_her308',
+      name: 'HER308',
+      sub: 'Diodos Rápidos',
+      modelType: 'diode',
+      mfr: 'Vishay',
+      pkg: 'DO-201AD',
+      desc: 'Diodo alta eficiencia 1000V 3A (trr 75 ns, Vf 1.5 V)',
+      params: PARAMS_DIODE(1.5, 0.08),
+    },
+    {
+      id: 'diode_ss34',
+      name: 'SS34',
+      sub: 'Diodos Schottky',
+      modelType: 'diode',
+      mfr: 'ON Semi',
+      pkg: 'SMC (DO-214AB)',
+      desc: 'Diodo Schottky SMD 40V 3A (Vf 0.50 V)',
+      params: PARAMS_DIODE(0.5, 0.04),
+    },
+    {
+      id: 'diode_byv26c',
+      name: 'BYV26C',
+      sub: 'Diodos de Potencia',
+      modelType: 'diode',
+      mfr: 'Vishay',
+      pkg: 'SOD-57',
+      desc: 'Diodo avalancha ultrarrápido 600V 1A (trr 30 ns, Vf 1.3 V)',
+      params: PARAMS_DIODE(1.3, 0.12),
+    },
   ];
-  for (const [id, name, sub, modelType, mfr, desc] of extraSemi) {
-    const isDiode = modelType === 'diode';
+  for (const item of extraSemi) {
+    const isDiode = item.modelType === 'diode';
     list.push({
-      id,
-      name,
+      id: item.id,
+      name: item.name,
       category: 'Semiconductores',
-      subcategory: sub,
-      manufacturer: mfr,
-      library: isDiode ? 'DIODES' : modelType === 'igbt' ? 'POWER_IGBT' : 'TRANSISTORS',
-      description: desc,
-      aliases: [name.toLowerCase(), sub.toLowerCase()],
+      subcategory: item.sub,
+      manufacturer: item.mfr,
+      library: isDiode ? 'DIODES' : item.modelType === 'igbt' ? 'POWER_IGBT' : 'TRANSISTORS',
+      description: item.desc,
+      aliases: [item.name.toLowerCase(), item.sub.toLowerCase()],
       refPrefix: isDiode ? 'D' : 'Q',
       iec81346Prefix: 'V',
-      symbolId: isDiode ? (sub.includes('Schottky') ? 'diode_schottky' : 'diode') : modelType,
-      packageName: isDiode ? 'DO-201' : 'TO-220 / TO-247',
+      symbolId: isDiode ? (item.sub.includes('Schottky') ? 'diode_schottky' : 'diode') : item.modelType,
+      packageName: item.pkg,
       pins: isDiode ? PINS_2H_POLAR : PINS_3_TRANSISTOR,
-      params:
-        modelType === 'diode'
-          ? PARAMS_DIODE(sub.includes('Schottky') ? 0.4 : 0.7, 0.05)
-          : modelType === 'igbt'
-            ? PARAMS_IGBT()
-            : modelType === 'mosfet_n' || modelType === 'mosfet_p'
-              ? PARAMS_MOSFET()
-              : PARAMS_BJT(100),
-      modelType,
+      params: item.params,
+      modelType: item.modelType,
     });
   }
 

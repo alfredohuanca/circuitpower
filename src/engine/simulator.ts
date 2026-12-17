@@ -437,6 +437,16 @@ export class CircuitSimulator {
     return fallback;
   }
 
+  private getBoolParam(el: CompiledElement, key: string, fallback: boolean): boolean {
+    const raw = el.comp.params[key];
+    if (raw !== undefined) return Boolean(raw);
+    const fixed = el.def.fixedParams?.[key];
+    if (fixed !== undefined) return Boolean(fixed);
+    const defVal = el.def.params.find((d) => d.key === key)?.defaultValue;
+    if (defVal !== undefined) return Boolean(defVal);
+    return fallback;
+  }
+
   private getNodeV(x: Float64Array, node: number): number {
     if (node <= 0 || node > (this.mna?.nodeCount ?? 0)) return 0;
     return x[node - 1];
@@ -1190,14 +1200,30 @@ export class CircuitSimulator {
         const isP = type === 'mosfet_p';
         const vgs = this.getNodeV(x, n[0]) - this.getNodeV(x, n[2]);
         const vds = this.getNodeV(x, n[1]) - this.getNodeV(x, n[2]);
-        const vth = Number(p.vth ?? 2.0);
-        const ron = Number(p.ron ?? 0.05);
+        const vth = this.getNumParam(el, 'vth', 2.0);
+        const ron = this.getNumParam(el, 'ron', 0.05);
         const res = evalMosfetChannel(vgs, vds, vth, ron, isP);
 
         mna.stampConductance(n[0], n[2], 1e-8); // Impedancia alta de gate
         mna.stampConductance(n[1], n[2], res.gds);
         mna.stampVCCS(n[1], n[2], n[0], n[2], res.gm);
         mna.stampCurrent(n[1], n[2], res.iEq);
+
+        // Diodo parásito de cuerpo real en MOSFETs (N-ch: S->D, P-ch: D->S)
+        const hasBodyDiode = type !== 'jfet_n' && this.getBoolParam(el, 'hasBodyDiode', false);
+        if (hasBodyDiode) {
+          const dVf = this.getNumParam(el, 'diodeVf', 0.9);
+          const dRs = Math.max(0.03, ron);
+          if (isP) {
+            const dRes = evalDiode(vds, dVf, dRs);
+            mna.stampConductance(n[1], n[2], dRes.gEq);
+            mna.stampCurrent(n[1], n[2], dRes.iEq);
+          } else {
+            const dRes = evalDiode(-vds, dVf, dRs);
+            mna.stampConductance(n[2], n[1], dRes.gEq);
+            mna.stampCurrent(n[2], n[1], dRes.iEq);
+          }
+        }
         break;
       }
       case 'igbt': {
@@ -1205,17 +1231,25 @@ export class CircuitSimulator {
         if (n.length < 3) return;
         const vge = this.getNodeV(x, n[0]) - this.getNodeV(x, n[2]);
         const vce = this.getNodeV(x, n[1]) - this.getNodeV(x, n[2]);
+        const ron = this.getNumParam(el, 'ron', 0.03);
         const res = evalIGBT(
           vge,
           vce,
-          Number(p.vth ?? 5.0),
-          Number(p.vcesat ?? 1.5),
-          Number(p.ron ?? 0.03)
+          this.getNumParam(el, 'vth', 5.0),
+          this.getNumParam(el, 'vcesat', 1.5),
+          ron
         );
         mna.stampConductance(n[0], n[2], 1e-8);
         mna.stampConductance(n[1], n[2], res.gce);
         mna.stampVCCS(n[1], n[2], n[0], n[2], res.gm);
         mna.stampCurrent(n[1], n[2], res.iEq);
+
+        const hasDiode = this.getBoolParam(el, 'hasDiode', false);
+        if (hasDiode) {
+          const dRes = evalDiode(-vce, this.getNumParam(el, 'diodeVf', 1.8), Math.max(0.02, ron));
+          mna.stampConductance(n[2], n[1], dRes.gEq);
+          mna.stampCurrent(n[2], n[1], dRes.iEq);
+        }
         break;
       }
       case 'igbt_half_bridge': {
@@ -1224,6 +1258,7 @@ export class CircuitSimulator {
         const vth = Number(p.vth ?? 5.0);
         const vcesat = Number(p.vcesat ?? 1.5);
         const ron = Number(p.ron ?? 0.03);
+        const diodeVf = Number(p.diodeVf ?? 0.9);
         const vRef = this.getNodeV(x, n[1]);
         const vgh = this.getNodeV(x, n[3]) - vRef;
         const vgl = this.getNodeV(x, n[4]) - vRef;
@@ -1234,7 +1269,7 @@ export class CircuitSimulator {
         mna.stampConductance(n[0], n[2], qH.gce);
         mna.stampVCCS(n[0], n[2], n[3], n[1], qH.gm);
         mna.stampCurrent(n[0], n[2], qH.iEq);
-        const dH = evalDiode(-vceH, 0.9, ron);
+        const dH = evalDiode(-vceH, diodeVf, ron);
         mna.stampConductance(n[2], n[0], dH.gEq);
         mna.stampCurrent(n[2], n[0], dH.iEq);
 
@@ -1244,7 +1279,7 @@ export class CircuitSimulator {
         mna.stampConductance(n[2], n[1], qL.gce);
         mna.stampVCCS(n[2], n[1], n[4], n[1], qL.gm);
         mna.stampCurrent(n[2], n[1], qL.iEq);
-        const dL = evalDiode(-vceL, 0.9, ron);
+        const dL = evalDiode(-vceL, diodeVf, ron);
         mna.stampConductance(n[1], n[2], dL.gEq);
         mna.stampCurrent(n[1], n[2], dL.iEq);
 
@@ -1259,6 +1294,7 @@ export class CircuitSimulator {
         const vth = Number(p.vth ?? 5.0);
         const vcesat = Number(p.vcesat ?? 1.5);
         const ron = Number(p.ron ?? 0.03);
+        const diodeVf = Number(p.diodeVf ?? 0.9);
         const vRef = this.getNodeV(x, n[1]);
         const legs: [number, number, number][] = [
           [n[2], n[5], n[6]], // U
@@ -1274,7 +1310,7 @@ export class CircuitSimulator {
           mna.stampConductance(n[0], nOut, qH.gce);
           mna.stampVCCS(n[0], nOut, nGH, n[1], qH.gm);
           mna.stampCurrent(n[0], nOut, qH.iEq);
-          const dH = evalDiode(-vceH, 0.9, ron);
+          const dH = evalDiode(-vceH, diodeVf, ron);
           mna.stampConductance(nOut, n[0], dH.gEq);
           mna.stampCurrent(nOut, n[0], dH.iEq);
 
@@ -1283,7 +1319,7 @@ export class CircuitSimulator {
           mna.stampConductance(nOut, n[1], qL.gce);
           mna.stampVCCS(nOut, n[1], nGL, n[1], qL.gm);
           mna.stampCurrent(nOut, n[1], qL.iEq);
-          const dL = evalDiode(-vceL, 0.9, ron);
+          const dL = evalDiode(-vceL, diodeVf, ron);
           mna.stampConductance(n[1], nOut, dL.gEq);
           mna.stampCurrent(n[1], nOut, dL.iEq);
 
@@ -2245,10 +2281,18 @@ export class CircuitSimulator {
       case 'mosfet_p':
       case 'jfet_n': {
         if (n.length >= 3) {
+          const isP = type === 'mosfet_p';
           const vgs = this.getNodeV(x, n[0]) - this.getNodeV(x, n[2]);
           const vds = this.getNodeV(x, n[1]) - this.getNodeV(x, n[2]);
+          const ron = this.getNumParam(el, 'ron', 0.05);
           v = vds;
-          i = evalMosfetChannel(vgs, vds, Number(prm.vth ?? 2), Number(prm.ron ?? 0.05), type === 'mosfet_p').ids;
+          i = evalMosfetChannel(vgs, vds, this.getNumParam(el, 'vth', 2), ron, isP).ids;
+          if (type !== 'jfet_n' && this.getBoolParam(el, 'hasBodyDiode', false)) {
+            const dVf = this.getNumParam(el, 'diodeVf', 0.9);
+            const dRs = Math.max(0.03, ron);
+            if (isP) i += evalDiode(vds, dVf, dRs).current;
+            else i -= evalDiode(-vds, dVf, dRs).current;
+          }
         }
         break;
       }
@@ -2256,8 +2300,18 @@ export class CircuitSimulator {
         if (n.length >= 3) {
           const vge = this.getNodeV(x, n[0]) - this.getNodeV(x, n[2]);
           const vce = this.getNodeV(x, n[1]) - this.getNodeV(x, n[2]);
+          const ron = this.getNumParam(el, 'ron', 0.03);
           v = vce;
-          i = evalIGBT(vge, vce, Number(prm.vth ?? 5), Number(prm.vcesat ?? 1.5), Number(prm.ron ?? 0.03)).ice;
+          i = evalIGBT(
+            vge,
+            vce,
+            this.getNumParam(el, 'vth', 5),
+            this.getNumParam(el, 'vcesat', 1.5),
+            ron
+          ).ice;
+          if (this.getBoolParam(el, 'hasDiode', false)) {
+            i -= evalDiode(-vce, this.getNumParam(el, 'diodeVf', 1.8), Math.max(0.02, ron)).current;
+          }
         }
         break;
       }
@@ -2710,17 +2764,18 @@ export class CircuitSimulator {
           const vth = Number(prm.vth ?? 5.0);
           const vcesat = Number(prm.vcesat ?? 1.5);
           const ron = Number(prm.ron ?? 0.03);
+          const diodeVf = Number(prm.diodeVf ?? 0.9);
           const vRef = this.getNodeV(x, n[1]);
           const vgh = this.getNodeV(x, n[3]) - vRef;
           const vgl = this.getNodeV(x, n[4]) - vRef;
 
           const vceH = this.getNodeV(x, n[0]) - this.getNodeV(x, n[2]);
           const iTop =
-            evalIGBT(vgh, vceH, vth, vcesat, ron).ice - evalDiode(-vceH, 0.9, ron).current;
+            evalIGBT(vgh, vceH, vth, vcesat, ron).ice - evalDiode(-vceH, diodeVf, ron).current;
 
           const vceL = this.getNodeV(x, n[2]) - this.getNodeV(x, n[1]);
           const iBot =
-            evalIGBT(vgl, vceL, vth, vcesat, ron).ice - evalDiode(-vceL, 0.9, ron).current;
+            evalIGBT(vgl, vceL, vth, vcesat, ron).ice - evalDiode(-vceL, diodeVf, ron).current;
 
           out[0] = -iTop;
           out[1] = iBot;
@@ -2734,6 +2789,7 @@ export class CircuitSimulator {
           const vth = Number(prm.vth ?? 5.0);
           const vcesat = Number(prm.vcesat ?? 1.5);
           const ron = Number(prm.ron ?? 0.03);
+          const diodeVf = Number(prm.diodeVf ?? 0.9);
           const vRef = this.getNodeV(x, n[1]);
           const legs: [number, number, number][] = [
             [2, 5, 6],
@@ -2747,10 +2803,10 @@ export class CircuitSimulator {
             const vgl = this.getNodeV(x, n[pGL]) - vRef;
             const vceH = this.getNodeV(x, n[0]) - this.getNodeV(x, n[pOut]);
             const iTop =
-              evalIGBT(vgh, vceH, vth, vcesat, ron).ice - evalDiode(-vceH, 0.9, ron).current;
+              evalIGBT(vgh, vceH, vth, vcesat, ron).ice - evalDiode(-vceH, diodeVf, ron).current;
             const vceL = this.getNodeV(x, n[pOut]) - this.getNodeV(x, n[1]);
             const iBot =
-              evalIGBT(vgl, vceL, vth, vcesat, ron).ice - evalDiode(-vceL, 0.9, ron).current;
+              evalIGBT(vgl, vceL, vth, vcesat, ron).ice - evalDiode(-vceL, diodeVf, ron).current;
             sumTop += iTop;
             sumBot += iBot;
             out[pOut] = iTop - iBot;

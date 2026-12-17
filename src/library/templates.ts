@@ -403,16 +403,31 @@ export const PARAMS_BJT = (beta = 100): ParamDef[] => [
   { key: 'vbeOn', label: 'Vbe umbral', type: 'number', defaultValue: 0.7, unit: 'V', advanced: true },
 ];
 
-export const PARAMS_MOSFET = (vth = 2.0, ron = 0.05): ParamDef[] => [
+export const PARAMS_MOSFET = (
+  vth = 2.0,
+  ron = 0.05,
+  hasBodyDiode = true,
+  diodeVf = 0.9
+): ParamDef[] => [
   { key: 'vth', label: 'Voltaje umbral Vgs(th)', type: 'number', defaultValue: vth, unit: 'V' },
   { key: 'ron', label: 'Resistencia Rds(on)', type: 'number', defaultValue: ron, unit: 'Ω' },
+  { key: 'hasBodyDiode', label: 'Diodo parásito de cuerpo', type: 'boolean', defaultValue: hasBodyDiode },
+  { key: 'diodeVf', label: 'Vf diodo de cuerpo', type: 'number', defaultValue: diodeVf, unit: 'V', advanced: true },
   { key: 'beta', label: 'Transconductancia Kp', type: 'number', defaultValue: 5, unit: 'A/V²', advanced: true },
 ];
 
-export const PARAMS_IGBT = (vth = 5.0, vcesat = 1.7, ron = 0.04): ParamDef[] => [
+export const PARAMS_IGBT = (
+  vth = 5.0,
+  vcesat = 1.7,
+  ron = 0.04,
+  hasDiode = false,
+  diodeVf = 1.8
+): ParamDef[] => [
   { key: 'vth', label: 'Umbral Vge(th)', type: 'number', defaultValue: vth, unit: 'V' },
   { key: 'vcesat', label: 'Vce(sat)', type: 'number', defaultValue: vcesat, unit: 'V' },
   { key: 'ron', label: 'Resistencia conducción', type: 'number', defaultValue: ron, unit: 'Ω' },
+  { key: 'hasDiode', label: 'Diodo antiparalelo', type: 'boolean', defaultValue: hasDiode },
+  { key: 'diodeVf', label: 'Vf diodo antiparalelo', type: 'number', defaultValue: diodeVf, unit: 'V', advanced: true },
   { key: 'tSwitch', label: 'Tiempo de conmutación', type: 'number', defaultValue: 1e-7, unit: 's', advanced: true },
 ];
 

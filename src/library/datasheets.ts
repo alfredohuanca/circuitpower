@@ -1260,9 +1260,362 @@ export const INDUSTRIAL_DATASHEETS: Record<string, ComponentDatasheet> = {
   },
 };
 
+interface SemiSheetSeed {
+  title: string;
+  family: string;
+  pkg: string;
+  ratings: string;
+  summary: string;
+  principle: string;
+  specs: DatasheetSpecRow[];
+  pins: DatasheetPinRow[];
+  guide: string;
+}
+
+const PINS_IGBT_TO247: DatasheetPinRow[] = [
+  { pin: 'Pin 1 (G)', signal: 'Compuerta aislada (Gate)', measurable: 'Umbral Vge(th), máx. ±20 V típico (driver recomendado +15 V / 0..-8 V)' },
+  { pin: 'Pin 2 (C)', signal: 'Colector (Collector)', measurable: 'Conectado al bus positivo o nodo de carga / aleta dorsal' },
+  { pin: 'Pin 3 (E)', signal: 'Emisor (Emitter)', measurable: 'Retorno de potencia y referencia Kelvin para Vge' },
+];
+
+const PINS_MOSFET_3P: DatasheetPinRow[] = [
+  { pin: 'Pin 1 (G)', signal: 'Compuerta (Gate)', measurable: 'Alta impedancia (> 10 MΩ), excitación lógica o 10–12 V' },
+  { pin: 'Pin 2 (D)', signal: 'Drenador (Drain)', measurable: 'Terminal principal de potencia hacia carga / bus DC' },
+  { pin: 'Pin 3 (S)', signal: 'Fuente (Source)', measurable: 'Referencia de retorno y ánodo/cátodo del diodo de cuerpo' },
+];
+
+const PINS_HALF_BRIDGE_5: DatasheetPinRow[] = [
+  { pin: 'DC+ (1)', signal: 'Colector IGBT Superior (C1) / Cátodo D1', measurable: '+VBUS DC del enlace de potencia' },
+  { pin: 'DC- (2)', signal: 'Emisor IGBT Inferior (E2) / Ánodo D2', measurable: '0 V / Retorno negativo del bus DC' },
+  { pin: 'OUT (3)', signal: 'Punto medio AC (E1 / C2)', measurable: 'Salida conmutada hacia carga inductiva o devanado de motor' },
+  { pin: 'GH / GL', signal: 'Compuertas aisladas High/Low', measurable: '+15 V ON / 0 V OFF con tiempo muerto (dead-time)' },
+];
+
+const SEMICONDUCTOR_SEEDS: Record<string, SemiSheetSeed> = {
+  igbt_irg4pc50: {
+    title: 'IRG4PC50U — IGBT Ultrarrápido 600 V 55 A (Sin diodo interno)',
+    family: 'IGBT Discreto de Potencia (Generation 4 — Infineon / IR)',
+    pkg: 'TO-247AC (3 pines)',
+    ratings: 'Vces = 600 V · Ic = 55 A (@25°C) / 27 A (@100°C)',
+    summary: 'IGBT discreto ultrarrápido de 600 V sin diodo antiparalelo integrado, optimizado para topologías SMPS, PFC y etapas donde se coloca un diodo externo separado (ej. MUR1560).',
+    principle: 'Bloquea en inversa sin conducir entre E y C cuando Vge < Vge(th). Para cargas inductivas conmutadas debe conectarse un diodo ultrarrápido externo en antiparalelo o usar su variante coempaquetada IRG4PC50UD.',
+    specs: [
+      { label: 'Tensión Colector-Emisor (Vces)', value: '600 V' },
+      { label: 'Corriente continua (Ic)', value: '55 A (@25 °C) / 27 A (@100 °C)' },
+      { label: 'Umbral Vge(th)', value: '3,0 – 6,0 V (típ. 4,5 V)' },
+      { label: 'Vce(sat) típica', value: '1,65 V (@27 A, Vge = 15 V)' },
+      { label: 'Diodo antiparalelo integrado', value: 'NO (requiere diodo externo en carga inductiva)' },
+    ],
+    pins: PINS_IGBT_TO247,
+    guide: 'Excita Gate con +15 V respecto a Emisor. Si conmutas bobinas o motores, añade un diodo MUR1560 externo en paralelo inverso o elige IRG4PC50UD.',
+  },
+  igbt_irg4pc50ud: {
+    title: 'IRG4PC50UD — IGBT Ultrarrápido 600 V 55 A con Diodo HEXFRED',
+    family: 'IGBT CoPack con Diodo Antiparalelo (Infineon / IR)',
+    pkg: 'TO-247AC (3 pines)',
+    ratings: 'Vces = 600 V · Ic = 55 A (@25°C) / 27 A (@100°C)',
+    summary: 'Versión coempaquetada del IRG4PC50U que integra en el mismo encapsulado un diodo ultrarrápido HEXFRED de recuperación suave en antiparalelo (Emisor → Colector).',
+    principle: 'Cuando Vge ≥ Vge(th) conduce de C→E con Vce(sat) ≈ 1,65 V; cuando se invierte la polaridad (V_EC > Vf ≈ 1,4 V), el diodo HEXFRED integrado da camino libre a la corriente inductiva.',
+    specs: [
+      { label: 'Tensión Colector-Emisor (Vces)', value: '600 V' },
+      { label: 'Corriente continua (Ic)', value: '55 A (@25 °C) / 27 A (@100 °C)' },
+      { label: 'Umbral Vge(th)', value: '3,0 – 6,0 V (típ. 4,5 V)' },
+      { label: 'Vce(sat) / Vf diodo', value: '1,65 V / 1,4 V (diodo HEXFRED integrado)' },
+    ],
+    pins: PINS_IGBT_TO247,
+    guide: 'Ideal para brazos inversores y choppers con carga inductiva sin necesidad de diodo externo.',
+  },
+  igbt_ikw40n120: {
+    title: 'IKW40N120H3 — IGBT HighSpeed 3 1200 V 40 A + Diodo Antiparalelo',
+    family: 'IGBT DuoPack HighSpeed 3 (Infineon)',
+    pkg: 'PG-TO-247-3',
+    ratings: 'Vces = 1200 V · Ic = 40 A (@100°C)',
+    summary: 'IGBT Trench Fieldstop de 1200 V / 40 A con diodo EmCon rápido integrado en antiparalelo para inversores industriales, soldadoras y UPS.',
+    principle: 'Combina bajas pérdidas de conmutación del canal IGBT con conducción inversa de Emisor a Colector a través del diodo integrado (Vf típico 1,8 V @ 20 A / 2,4 V @ 40 A).',
+    specs: [
+      { label: 'Tensión Colector-Emisor (Vces)', value: '1200 V' },
+      { label: 'Corriente nominal (Ic)', value: '40 A (@100 °C)' },
+      { label: 'Umbral Vge(th)', value: '5,0 – 6,5 V (típ. 5,8 V)' },
+      { label: 'Vce(sat) @ 40 A, 15 V', value: '2,05 V típ. (2,40 V máx.)' },
+      { label: 'Vf diodo antiparalelo', value: '1,80 V (@20 A) / 2,40 V (@40 A)' },
+    ],
+    pins: PINS_IGBT_TO247,
+    guide: 'Verifica el diodo antiparalelo dibujado en el símbolo: polarizado de Emisor hacia Colector con conducción activa en la simulación MNA.',
+  },
+  igbt_fga25n120: {
+    title: 'FGA25N120ANTD — IGBT 1200 V 25 A NPT Trench + Diodo',
+    family: 'IGBT NPT Trench con Diodo Integrado (ON Semiconductor)',
+    pkg: 'TO-3P',
+    ratings: 'Vces = 1200 V · Ic = 25 A (@100°C) / 50 A (@25°C)',
+    summary: 'IGBT de 1200 V con diodo antiparalelo integrado diseñado para calentamiento por inducción, microondas industriales y variadores.',
+    principle: 'Conduce C→E por canal IGBT con Vge(th) ≈ 5,5 V y retorna corriente inversa E→C mediante su diodo interno.',
+    specs: [
+      { label: 'Tensión Colector-Emisor (Vces)', value: '1200 V' },
+      { label: 'Corriente continua (Ic)', value: '25 A (@100 °C) / 50 A (@25 °C)' },
+      { label: 'Umbral Vge(th)', value: '3,5 – 7,5 V (típ. 5,5 V)' },
+      { label: 'Vce(sat) / Vf diodo', value: '2,0 V típ. (@25 A) / ~1,8 V' },
+    ],
+    pins: PINS_IGBT_TO247,
+    guide: 'Útil para etapas resonantes de inducción o puentes de alta tensión DC (hasta 800 VDC).',
+  },
+  igbt_stgw30h60: {
+    title: 'STGW30H60DFB — IGBT High Speed 600 V 30 A + Diodo',
+    family: 'IGBT Trench Gate Field-Stop Serie HB (STMicroelectronics)',
+    pkg: 'TO-247',
+    ratings: 'Vces = 600 V · Ic = 30 A (@100°C)',
+    summary: 'IGBT de alta velocidad de 600 V 30 A con diodo de recuperación ultrarrápida coempaquetado para conmutación de 16–60 kHz.',
+    principle: 'Ofrece Vce(sat) reducida de 1,55 V típ. y diodo antiparalelo integrado con Vf ≈ 2,0 V @ 30 A.',
+    specs: [
+      { label: 'Tensión Colector-Emisor (Vces)', value: '600 V' },
+      { label: 'Corriente nominal (Ic)', value: '30 A (@100 °C)' },
+      { label: 'Umbral Vge(th)', value: '5,0 – 7,0 V (típ. 6,0 V)' },
+      { label: 'Vce(sat) / Vf diodo', value: '1,55 V típ. / 2,0 V típ.' },
+    ],
+    pins: PINS_IGBT_TO247,
+    guide: 'Conecta Gate a un driver PWM de 15 V y usa el diodo interno para descarga segura de inductancias.',
+  },
+  igbt_igw50n60: {
+    title: 'IGW50N60T — IGBT TrenchStop 600 V 50 A (Sin diodo interno)',
+    family: 'IGBT TRENCHSTOP Discreto (Infineon)',
+    pkg: 'PG-TO-247-3',
+    ratings: 'Vces = 600 V · Ic = 50 A (@100°C)',
+    summary: 'IGBT individual sin diodo antiparalelo (prefijo IGW de Infineon) de baja Vce(sat) = 1,5 V para PFC, UPS y choppers.',
+    principle: 'Al no incorporar diodo antiparalelo interno, bloquea tensión inversa E→C. La versión homóloga con diodo integrado es IKW50N60T.',
+    specs: [
+      { label: 'Tensión Colector-Emisor (Vces)', value: '600 V' },
+      { label: 'Corriente nominal (Ic)', value: '50 A (@100 °C)' },
+      { label: 'Umbral Vge(th)', value: '5,0 – 6,5 V (típ. 5,8 V)' },
+      { label: 'Vce(sat) @ 50 A', value: '1,50 V típ. (1,95 V máx.)' },
+      { label: 'Diodo antiparalelo integrado', value: 'NO (para versión con diodo usar IKW50N60T)' },
+    ],
+    pins: PINS_IGBT_TO247,
+    guide: 'Si requieres rueda libre integrada en el mismo encapsulado, selecciona IKW50N60T.',
+  },
+  igbt_ikw50n60: {
+    title: 'IKW50N60T — IGBT DuoPack TrenchStop 600 V 50 A + Diodo EmCon',
+    family: 'IGBT DuoPack con Diodo Antiparalelo (Infineon)',
+    pkg: 'PG-TO-247-3',
+    ratings: 'Vces = 600 V · Ic = 50 A (@100°C)',
+    summary: 'Versión DuoPack del IGW50N60T con diodo antiparalelo EmCon integrado en TO-247 para inversores y accionamientos.',
+    principle: 'Vce(sat) de 1,50 V típ. y conducción inversa por diodo integrado EmCon (Vf ≈ 1,65 V @ 50 A).',
+    specs: [
+      { label: 'Tensión Colector-Emisor (Vces)', value: '600 V' },
+      { label: 'Corriente nominal (Ic)', value: '50 A (@100 °C)' },
+      { label: 'Umbral Vge(th)', value: '5,0 – 6,5 V (típ. 5,8 V)' },
+      { label: 'Vce(sat) / Vf diodo', value: '1,50 V / 1,65 V' },
+    ],
+    pins: PINS_IGBT_TO247,
+    guide: 'Adecuado para puentes H y variadores monofásicos/trifásicos de 230–400 VAC.',
+  },
+  igbt_rgw60ts65: {
+    title: 'RGW60TS65 — IGBT Field Stop 650 V 30 A (60 A @25°C) + Diodo FRD',
+    family: 'IGBT Field Stop Trench + FRD (ROHM Semiconductor)',
+    pkg: 'TO-247N',
+    ratings: 'Vces = 650 V · Ic = 60 A (@25°C) / 30 A (@100°C)',
+    summary: 'IGBT de 650 V con diodo rápido FRD de recuperación suave integrado, diseñado para inversores solares, UPS y cargadores.',
+    principle: 'Canal Trench Field-Stop de 1,5 V de saturación con diodo FRD integrado de Emisor a Colector.',
+    specs: [
+      { label: 'Tensión Colector-Emisor (Vces)', value: '650 V' },
+      { label: 'Corriente continua (Ic)', value: '60 A (@25 °C) / 30 A (@100 °C)' },
+      { label: 'Umbral Vge(th)', value: '5,0 – 7,0 V (típ. 6,0 V)' },
+      { label: 'Vce(sat) / Vf diodo', value: '1,50 V típ. / 1,70 V' },
+    ],
+    pins: PINS_IGBT_TO247,
+    guide: 'Soporta buses DC de hasta ~450 VDC con margen de 650 V y diodo antiparalelo integrado.',
+  },
+  igbt_hgtg30n60: {
+    title: 'HGTG30N60A4D — IGBT SMPS 600 V 30 A + Diodo Hyperfast',
+    family: 'IGBT Ultrarrápido SMPS con Diodo Hyperfast (ON Semi)',
+    pkg: 'TO-247',
+    ratings: 'Vces = 600 V · Ic = 60 A (@25°C) / 30 A (@100°C)',
+    summary: 'IGBT de conmutación ultrarrápida hasta > 100 kHz con diodo Hyperfast antiparalelo integrado.',
+    principle: 'Combina bajas colas de apagado en fuentes SMPS con diodo de recuperación hiperrápida (Vf ≈ 2,2 V @ 30 A).',
+    specs: [
+      { label: 'Tensión Colector-Emisor (Vces)', value: '600 V' },
+      { label: 'Corriente continua (Ic)', value: '60 A (@25 °C) / 30 A (@100 °C)' },
+      { label: 'Umbral Vge(th)', value: '4,5 – 7,0 V (típ. 5,2 V)' },
+      { label: 'Vce(sat) / Vf diodo', value: '1,80 V típ. / 2,20 V típ.' },
+    ],
+    pins: PINS_IGBT_TO247,
+    guide: 'Recomendado para convertidores hard-switching de alta frecuencia.',
+  },
+  igbt_skm100gb: {
+    title: 'SKM100GB12T4 — Módulo Medio Puente SEMITRANS 2 (1200 V 100 A)',
+    family: 'Módulo de Potencia Medio Puente IGBT4 + CAL4F (Semikron)',
+    pkg: 'SEMITRANS 2 (Medio Puente, 5 terminales funcionales)',
+    ratings: 'Vces = 1200 V · Ic(nom) = 100 A (@80°C)',
+    summary: 'Módulo industrial medio puente compuesto por 2 IGBTs Trench4 en rama superior/inferior con sus respectivos 2 diodos antiparalelo CAL4F de recuperación suave.',
+    principle: 'El IGBT superior conecta DC+ con OUT (activado por GH) y el inferior conecta OUT con DC- (activado por GL). Ambos incluyen diodos antiparalelo integrados (Vf ≈ 2,2 V @ 100 A).',
+    specs: [
+      { label: 'Configuración interna', value: 'Medio Puente (2 IGBT + 2 Diodos CAL4F)' },
+      { label: 'Tensión nominal (Vces)', value: '1200 V' },
+      { label: 'Corriente nominal (Ic)', value: '100 A (@80 °C)' },
+      { label: 'Umbral Vge(th)', value: '5,0 – 6,5 V (típ. 5,8 V)' },
+      { label: 'Vce(sat) / Vf diodo @100 A', value: '1,80 V / 2,20 V' },
+    ],
+    pins: PINS_HALF_BRIDGE_5,
+    guide: 'Alimenta DC+/DC- con bus DC (ej. 540–800 V), excita GH y GL en PWM complementario con tiempo muerto y conecta la carga en OUT.',
+  },
+  igbt_cm100dy: {
+    title: 'CM100DY-24A — Módulo Medio Puente Dual IGBTMOD (1200 V 100 A)',
+    family: 'Módulo de Potencia Medio Puente A-Series (Mitsubishi Electric)',
+    pkg: 'Dual IGBTMOD (Medio Puente aislado)',
+    ratings: 'Vces = 1200 V · Ic = 100 A',
+    summary: 'Módulo industrial medio puente de tracción y variadores VFD con 2 IGBTs y 2 diodos de rueda libre integrados en base aislada de 2500 Vrms.',
+    principle: 'Topología medio puente para inversores trifásicos (3 módulos por inversor) y choppers de frenado con Vce(sat) 2,1 V típ. y Vec 2,2 V típ.',
+    specs: [
+      { label: 'Configuración interna', value: 'Medio Puente (2 IGBT + 2 Diodos rueda libre)' },
+      { label: 'Tensión nominal (Vces)', value: '1200 V' },
+      { label: 'Corriente nominal (Ic)', value: '100 A' },
+      { label: 'Umbral Vge(th)', value: '5,0 – 7,0 V (típ. 6,0 V)' },
+      { label: 'Vce(sat) / Vec diodo @100 A', value: '2,10 V / 2,20 V' },
+    ],
+    pins: PINS_HALF_BRIDGE_5,
+    guide: 'Apto para etapas de tracción, VFD y convertidores DC-AC con cargas inductivas.',
+  },
+  nmos_irf3205: {
+    title: 'IRF3205 — MOSFET Canal N 55 V 110 A 8 mΩ',
+    family: 'HEXFET Power MOSFET (Infineon / IR)',
+    pkg: 'TO-220AB',
+    ratings: 'Vdss = 55 V · Id = 110 A · Rds(on) ≤ 8,0 mΩ',
+    summary: 'MOSFET de potencia ultrabaja Rds(on) para inversores de batería 12/24 V, puentes H de motores DC y convertidores síncronos.',
+    principle: 'Al superar Vgs(th) (2–4 V), el canal D↔S presenta 8 mΩ; en polarización inversa S→D conduce su diodo parásito de cuerpo.',
+    specs: [
+      { label: 'Tensión Vdss', value: '55 V' },
+      { label: 'Corriente Id continua', value: '110 A (limitada por encapsulado 75 A)' },
+      { label: 'Rds(on) máx. @10 V', value: '8,0 mΩ (0,008 Ω)' },
+      { label: 'Umbral Vgs(th)', value: '2,0 – 4,0 V (típ. 3,0 V)' },
+    ],
+    pins: PINS_MOSFET_3P,
+    guide: 'Excita Gate a 10–12 V respecto a Source para aprovechar los 8 mΩ reales.',
+  },
+  nmos_irfp250: {
+    title: 'IRFP250N — MOSFET Canal N 200 V 30 A 75 mΩ',
+    family: 'HEXFET Power MOSFET (Infineon)',
+    pkg: 'TO-247AC',
+    ratings: 'Vdss = 200 V · Id = 30 A · Rds(on) ≤ 75 mΩ',
+    summary: 'MOSFET de potencia de 200 V ampliamente usado en amplificadores clase D/AB, fuentes conmutadas e inversores de 48–96 V.',
+    principle: 'Canal N de 75 mΩ con diodo de cuerpo integrado para conmutación en puentes y cargas inductivas.',
+    specs: [
+      { label: 'Tensión Vdss', value: '200 V' },
+      { label: 'Corriente Id', value: '30 A' },
+      { label: 'Rds(on) máx. @10 V', value: '75 mΩ (0,075 Ω)' },
+      { label: 'Umbral Vgs(th)', value: '2,0 – 4,0 V (típ. 3,0 V)' },
+    ],
+    pins: PINS_MOSFET_3P,
+    guide: 'Ideal para bancos de prueba de 48–120 VDC.',
+  },
+  nmos_irfp460: {
+    title: 'IRFP460 — MOSFET Canal N 500 V 20 A 0,27 Ω',
+    family: 'Power MOSFET Alta Tensión (Vishay)',
+    pkg: 'TO-247AD',
+    ratings: 'Vdss = 500 V · Id = 20 A · Rds(on) ≤ 0,27 Ω',
+    summary: 'MOSFET de 500 V robusto para fuentes off-line rectificadas de 120/230 VAC, balastos y PFC.',
+    principle: 'Conmutación rápida de alta tensión con diodo parásito S→D integrado.',
+    specs: [
+      { label: 'Tensión Vdss', value: '500 V' },
+      { label: 'Corriente Id', value: '20 A' },
+      { label: 'Rds(on) máx. @10 V', value: '0,27 Ω' },
+      { label: 'Umbral Vgs(th)', value: '2,0 – 4,0 V (típ. 3,0 V)' },
+    ],
+    pins: PINS_MOSFET_3P,
+    guide: 'Apropiado para fuentes Flyback/Half-Bridge sobre bus rectificado de 310 VDC.',
+  },
+  nmos_stp55nf06: {
+    title: 'STP55NF06 — MOSFET Canal N 60 V 50 A 18 mΩ',
+    family: 'STripFET II Power MOSFET (STMicroelectronics)',
+    pkg: 'TO-220',
+    ratings: 'Vdss = 60 V · Id = 50 A · Rds(on) ≤ 18 mΩ',
+    summary: 'MOSFET automotriz/industrial de 60 V 50 A para control de solenoides, motores DC y convertidores Buck/Boost.',
+    principle: 'Baja carga de compuerta y Rds(on) de 18 mΩ con diodo de cuerpo integrado.',
+    specs: [
+      { label: 'Tensión Vdss', value: '60 V' },
+      { label: 'Corriente Id', value: '50 A' },
+      { label: 'Rds(on) máx. @10 V', value: '18 mΩ (0,018 Ω)' },
+      { label: 'Umbral Vgs(th)', value: '2,0 – 4,0 V (típ. 3,0 V)' },
+    ],
+    pins: PINS_MOSFET_3P,
+    guide: 'Muy útil con cargas inductivas de 12 V / 24 V.',
+  },
+  nmos_ao3400: {
+    title: 'AO3400A — MOSFET Canal N SMD Nivel Lógico 30 V 5,7 A',
+    family: 'Trench MOSFET Nivel Lógico (Alpha & Omega)',
+    pkg: 'SOT-23',
+    ratings: 'Vdss = 30 V · Id = 5,7 A · Rds(on) ≤ 32 mΩ (@4,5 V)',
+    summary: 'MOSFET SMD de nivel lógico ideal para ser disparado directamente desde pines de 3,3 V o 5 V de Arduino/ESP32/STM32.',
+    principle: 'Umbral Vgs(th) bajo (0,65–1,45 V) que permite conducción plena a 3,3 V y 5 V sin driver elevador.',
+    specs: [
+      { label: 'Tensión Vdss', value: '30 V' },
+      { label: 'Corriente Id', value: '5,7 A' },
+      { label: 'Rds(on)', value: '≤ 27 mΩ típ. (@10 V) / ≤ 32 mΩ (@4,5 V)' },
+      { label: 'Umbral Vgs(th)', value: '0,65 – 1,45 V (típ. 1,05 V)' },
+    ],
+    pins: PINS_MOSFET_3P,
+    guide: 'Conéctalo directo a un GPIO de 3,3 V / 5 V (con resistencia de puerta de 100 Ω) para conmutar tiras LED o relés.',
+  },
+  pmos_ao3401: {
+    title: 'AO3401A — MOSFET Canal P SMD Nivel Lógico -30 V -4 A',
+    family: 'Trench P-Channel MOSFET (Alpha & Omega)',
+    pkg: 'SOT-23',
+    ratings: 'Vdss = -30 V · Id = -4,0 A · Rds(on) ≤ 50 mΩ (@-10 V)',
+    summary: 'MOSFET Canal P SMD de bajo umbral para conmutación high-side y protección contra inversión de polaridad en 3,3–24 V.',
+    principle: 'Conduce cuando Gate es negativo respecto a Source (|Vgs| > 0,9 V), integrando diodo de cuerpo D→S.',
+    specs: [
+      { label: 'Tensión Vdss', value: '-30 V' },
+      { label: 'Corriente Id', value: '-4,0 A' },
+      { label: 'Rds(on)', value: '≤ 50 mΩ (@-10 V) / ≤ 65 mΩ (@-4,5 V)' },
+      { label: 'Umbral Vgs(th)', value: '-0,5 a -1,3 V (típ. -0,9 V)' },
+    ],
+    pins: PINS_MOSFET_3P,
+    guide: 'Úsalo en conmutación por lado alto (High-Side) controlado por MCU o divisor de puerta.',
+  },
+  diode_mur1560: {
+    title: 'MUR1560 — Diodo Rectificador Ultrarrápido 600 V 15 A',
+    family: 'Switchmode Ultrafast Power Rectifier (ON Semi)',
+    pkg: 'TO-220AC (2 pines)',
+    ratings: 'Vrrm = 600 V · If(av) = 15 A · trr ≤ 50 ns',
+    summary: 'Diodo ultrarrápido de potencia para rueda libre de IGBTs discretos (como IRG4PC50U o IGW50N60T), PFC y rectificación secundaria SMPS.',
+    principle: 'Caída directa típica Vf ≈ 1,2 V @ 15 A (1,5 V máx.) con tiempo de recuperación inversa menor a 50 ns.',
+    specs: [
+      { label: 'Tensión inversa repetitiva (Vrrm)', value: '600 V' },
+      { label: 'Corriente directa media (If)', value: '15 A' },
+      { label: 'Voltaje directo (Vf @ 15 A)', value: '1,20 V típ. / 1,50 V máx.' },
+      { label: 'Recuperación inversa (trr)', value: '≤ 50 ns' },
+    ],
+    pins: [
+      { pin: 'Pin 1 (A)', signal: 'Ánodo', measurable: 'Conduce hacia Cátodo cuando V_AK > 1,2 V' },
+      { pin: 'Pin 2 (K)', signal: 'Cátodo (cápsula)', measurable: 'Conectado también a la pestaña metálica TO-220' },
+    ],
+    guide: 'Conéctalo en antiparalelo sobre cargas inductivas o en paralelo con IGBTs sin diodo interno.',
+  },
+};
+
 export function getDatasheetForDefinition(def: ComponentDefinition): ComponentDatasheet {
   const exact = INDUSTRIAL_DATASHEETS[def.id];
   if (exact) return exact;
+
+  const semiSeed = SEMICONDUCTOR_SEEDS[def.id];
+  if (semiSeed) {
+    return {
+      defId: def.id,
+      title: semiSeed.title,
+      family: semiSeed.family,
+      signalType: semiSeed.ratings,
+      typicalCodes: `Prefijo ${def.refPrefix} (${def.library})`,
+      connectorInfo: semiSeed.pkg,
+      summary: semiSeed.summary,
+      principle: semiSeed.principle,
+      specs: semiSeed.specs,
+      pins: semiSeed.pins,
+      diagnostics: [
+        'Comprueba los valores reales de Vgs(th)/Vge(th), Rds(on)/Vce(sat) y Vf en Propiedades o en el Osciloscopio.',
+        'Verifica la polaridad del diodo antiparalelo o parásito en cargas inductivas para evitar picos destructivos.',
+      ],
+      safetyNotes:
+        'Respete los límites de tensión máxima (Vces/Vdss) y añada resistencia limitadora de compuerta y tiempo muerto en medios puentes.',
+      simuplantGuide: semiSeed.guide,
+    };
+  }
 
   // Coincidencia compartida para la familia de controladores industriales SP-*
   if (def.modelType === 'industrial_controller') {

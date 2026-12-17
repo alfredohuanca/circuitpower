@@ -1095,4 +1095,74 @@ describe('Pruebas de aceptación — CircuitMay Etapa 1', () => {
     const ctrlHyd = captureTexts('ctrl_mobile_hyd');
     expect(ctrlHyd).toContain('VREF 10V');
   });
+
+  it('23. Semiconductores reales de hoja de datos: IGBT con/sin diodo antiparalelo, MOSFET body diode y módulos medio puente', () => {
+    const buildReverseSheet = (defId: string): Sheet => ({
+      id: `rev_${defId}`,
+      name: defId,
+      number: 1,
+      components: [
+        { id: 'v1', definitionId: 'vsrc_dc', refDes: 'V1', x: 2, y: 8, rotation: 0 as const, mirrorX: false, mirrorY: false, params: { voltage: 10 } },
+        { id: 'gnd', definitionId: 'gnd', refDes: 'GND', x: 2, y: 12, rotation: 0 as const, mirrorX: false, mirrorY: false, params: {} },
+        { id: 'rload', definitionId: 'res_generic', refDes: 'R1', x: 6, y: 6, rotation: 0 as const, mirrorX: false, mirrorY: false, params: { resistance: 10 } },
+        { id: 'q1', definitionId: defId, refDes: 'Q1', x: 12, y: 10, rotation: 0 as const, mirrorX: false, mirrorY: false, params: {} },
+      ],
+      wires: [
+        { id: 'w1', points: [{ x: 2, y: 10 }, { x: 2, y: 12 }] },
+        { id: 'w2', points: [{ x: 2, y: 6 }, { x: 4, y: 6 }] },
+        { id: 'w3', points: [{ x: 8, y: 6 }, { x: 8, y: 12 }, { x: 13, y: 12 }] },
+        { id: 'w4', points: [{ x: 10, y: 10 }, { x: 10, y: 12 }] },
+        { id: 'w5', points: [{ x: 13, y: 8 }, { x: 15, y: 8 }, { x: 15, y: 14 }, { x: 2, y: 14 }, { x: 2, y: 12 }] },
+      ],
+      junctions: [],
+      netLabels: [],
+      texts: [],
+      shapes: [],
+    });
+
+    // 1) IKW40N120H3 (con diodo antiparalelo integrado) debe conducir en inversa con Vge = 0 V
+    const simIkw = new CircuitSimulator();
+    expect(simIkw.loadCircuit(buildReverseSheet('igbt_ikw40n120'), getDefinitionById)).toHaveLength(0);
+    const frIkw = simIkw.runTo(0.002, 100e-6);
+    expect(frIkw.errors).toHaveLength(0);
+    expect(frIkw.componentCurrents['rload']).toBeGreaterThan(0.7);
+    expect(frIkw.pinVoltages['q1'][2]).toBeLessThan(2.5);
+
+    // 2) IRG4PC50U (sin diodo antiparalelo) debe bloquear en inversa con Vge = 0 V
+    const simNoD = new CircuitSimulator();
+    expect(simNoD.loadCircuit(buildReverseSheet('igbt_irg4pc50'), getDefinitionById)).toHaveLength(0);
+    const frNoD = simNoD.runTo(0.002, 100e-6);
+    expect(frNoD.errors).toHaveLength(0);
+    expect(Math.abs(frNoD.componentCurrents['rload'])).toBeLessThan(1e-3);
+
+    // 3) IRG4PC50UD (variante CoPack con diodo HEXFRED) sí debe conducir en inversa
+    const simHex = new CircuitSimulator();
+    expect(simHex.loadCircuit(buildReverseSheet('igbt_irg4pc50ud'), getDefinitionById)).toHaveLength(0);
+    const frHex = simHex.runTo(0.002, 100e-6);
+    expect(frHex.componentCurrents['rload']).toBeGreaterThan(0.75);
+
+    // 4) IRF3205 (Rds(on) 8 mΩ real y diodo parásito de cuerpo S->D)
+    const irf3205 = getDefinitionById('nmos_irf3205')!;
+    expect(irf3205.params.find((p) => p.key === 'ron')?.defaultValue).toBe(0.008);
+    expect(irf3205.packageName).toBe('TO-220AB');
+    const simMos = new CircuitSimulator();
+    expect(simMos.loadCircuit(buildReverseSheet('nmos_irf3205'), getDefinitionById)).toHaveLength(0);
+    const frMos = simMos.runTo(0.002, 100e-6);
+    expect(frMos.componentCurrents['rload']).toBeGreaterThan(0.75);
+
+    // 5) Módulos medio puente reales SKM100GB12T4 y CM100DY-24A con 5 terminales funcionales
+    const skm = getDefinitionById('igbt_skm100gb')!;
+    const cm = getDefinitionById('igbt_cm100dy')!;
+    expect(skm.modelType).toBe('igbt_half_bridge');
+    expect(skm.pins).toHaveLength(5);
+    expect(cm.modelType).toBe('igbt_half_bridge');
+    expect(cm.pins).toHaveLength(5);
+
+    // 6) Hojas de datos reales disponibles en el visor integrado
+    const dsIkw = getDatasheetForDefinition(getDefinitionById('igbt_ikw40n120')!);
+    expect(dsIkw.title).toContain('IKW40N120H3');
+    expect(dsIkw.specs.some((s) => s.value.includes('1200 V'))).toBe(true);
+    const dsSkm = getDatasheetForDefinition(skm);
+    expect(dsSkm.title).toContain('SKM100GB12T4');
+  });
 });
